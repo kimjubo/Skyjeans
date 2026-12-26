@@ -1,8 +1,9 @@
 // 효과음은 전부 Web Audio로 합성한다.
 let ctx, out, muted = false;
+export const audio = { get ctx() { return ctx; }, get out() { return out; } };
 export function unlock() {
   try {
-    if (!ctx) { ctx = new AudioContext(); out = ctx.createGain(); out.gain.value = muted ? 0 : 0.5; out.connect(ctx.destination); }
+    if (!ctx) { ctx = new AudioContext(); out = ctx.createGain(); out.gain.value = muted ? 0 : 0.5; const c = ctx.createDynamicsCompressor(); out.connect(c).connect(ctx.destination); }
     ctx.resume();
   } catch { ctx = null; }
 }

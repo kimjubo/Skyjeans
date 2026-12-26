@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from './vendor/RoundedBoxGeometry.js';
 import { Jeans } from './jeans.js';
 import * as sfx from './audio.js';
+import * as music from './music.js';
 import { online, topTen, refresh, addScore, qualifies, cleanName, newId, myBest, setMyBest } from './leaderboard.js';
 
 const $ = id => document.getElementById(id);
@@ -14,7 +15,9 @@ const GRAVITY = 32, JUMP = 13, SPEED = 7.5;
 const STEP_UP = 0.5, EDGE = 0.24;      // 걸어서 오를 수 있는 단차 / 가장자리 여유
 const COYOTE = 0.12, BUFFER = 0.13;
 const AHEAD = 26, BEHIND = 8, CHAIR_LEAP = 10, FLIGHT = 3;
+const SHOW_MIN = 4, SHOW_MAX = 10;    // 항상 보장하는 앞쪽 발판 수 / 박자마다 미리 나타나는 최대 수
 const H = 1 / 120;
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 
 /* ───────── 장면 ───────── */
 const renderer = new THREE.WebGLRenderer({ canvas: $('game'), antialias: true });
@@ -161,7 +164,7 @@ function addPlatform() {
       }
     }
   }
-  const p = { i, type, t: rand(0, 6), sunk: 0, vs: 0, touched: 0, dx: 0, dy: 0, dz: 0, chair: null };
+  const p = { i, type, t: rand(0, 6), sunk: 0, vs: 0, touched: 0, dx: 0, dy: 0, dz: 0, chair: null, shown: false, pop: 0 };
   let gap = lerp(rand(0.7, 1.7), rand(1.8, 3.2), d), rise = rand(0.8, lerp(1.3, 1.65, d));
   if (i === 0) { p.w = 9; p.d = 9; }
   else if (type === 'stair') { p.w = 4; p.d = 1.6; if (prev.type === 'stair') { gap = -0.05; rise = 0.4; } }
@@ -181,7 +184,7 @@ function addPlatform() {
     p.bx = prev.bx + p.s * dist; p.bz = prev.bz + p.c * dist; p.by = prev.by + rise;
   }
   p.x = p.bx; p.y = p.by; p.z = p.bz;
-  if (type === 'move') { p.vert = Math.random() < 0.3; p.amp = p.vert ? 0.7 : lerp(1.3, 2.4, Math.random() * (0.5 + d / 2)); p.rate = lerp(0.9, 1.5, d); }
+  if (type === 'move') { p.vert = Math.random() < 0.3; p.amp = p.vert ? 0.7 : lerp(1.1, 1.9, Math.random() * (0.5 + d / 2)); p.off = (Math.random() * 4 | 0) / 4; }
 
   const g = p.group = new THREE.Group();
   const mesh = (geo, mat, y) => { const m = new THREE.Mesh(geo, mat); m.position.y = y; m.receiveShadow = m.castShadow = true; g.add(m); return m; };
@@ -204,6 +207,7 @@ function addPlatform() {
     beam.position.y = 13; beam.name = 'beam'; p.chair.add(beam); g.add(p.chair);
   }
   g.rotation.y = p.yaw; g.position.set(p.x, p.y, p.z);
+  g.visible = false;
   world.add(g);
   p.extra = [];
   if (i % 2 === 0) for (const side of [-1, 1]) {
@@ -225,11 +229,35 @@ function decorateStart(g) { // 빨랫줄에서 탈출한 청바지
   for (const x of [-0.45, 0.45]) add(rbox(0.07, 0.24, 0.1, 0.03), MAT.tops[1], x, 3.24, -3.2);
 }
 
+// 발판은 박자마다 하나씩 나타난다
+let shown = -1, beat = 0, beatRate = 2, lastBeat = 0, lastQuarter = 0, pulse = 0;
+function reveal() { const p = plat(++shown); p.shown = p.group.visible = true; }
+const canReveal = () => state === 'play' && shown < Math.min(player.idx + SHOW_MAX, gen.i - 1);
+music.onPop(canReveal);
+function stepBeat(h) {
+  beat += beatRate * h;
+  if (Math.floor(beat) > lastBeat) {
+    lastBeat = Math.floor(beat); pulse = 1;
+    if (canReveal()) reveal();
+    if (lastBeat % 4 === 0 && obsTimer < 0 && state === 'play' && !player.fly) { // 장애물은 마디 첫 박에
+      spawnObstacle(); obsTimer = lerp(rand(4.5, 7.5), rand(2, 3.6), Math.min(1, player.idx / 160));
+    }
+  }
+  if (Math.floor(beat * 4) > lastQuarter) { lastQuarter = Math.floor(beat * 4); if (player.fly && canReveal()) reveal(); }
+}
+function syncBeat() { // 귀에 들리는 박자를 부드럽게 따라간다
+  const b = music.heardBeat(), v = music.bps(); beatRate = v;
+  if (b === null) return;
+  const e = b - beat;
+  if (Math.abs(e) > 1) setBeat(b); else beatRate = v + clamp(e * 5, -v * 0.6, v * 0.6);
+}
+function setBeat(b) { beat = b; lastBeat = Math.floor(b); lastQuarter = Math.floor(b * 4); }
+
 function stepPlatforms(h) {
   for (const p of platforms) {
     const ox = p.x, oy = p.y, oz = p.z;
     if (p.type === 'move') {
-      p.t += h * p.rate; const o = Math.sin(p.t) * p.amp;
+      const o = Math.sin((beat / 8 + p.off) * Math.PI * 2) * p.amp; // 여덟 박자에 한 번 왕복
       if (p.vert) p.y = p.by + o; else { p.x = p.bx + p.c * o; p.z = p.bz - p.s * o; }
     } else if (p.type === 'sink') {
       if (player.on === p) { p.touched += h; if (p.touched > 0.3) { p.vs = Math.min(4, p.vs + h * 2.4); p.sunk += p.vs * h; } }
@@ -251,6 +279,7 @@ function clearWorld() {
 }
 function streamWorld() {
   while (gen.i <= player.idx + AHEAD) addPlatform();
+  while (shown < Math.min(player.idx + SHOW_MIN, gen.i - 1)) reveal();
   while (platforms[0].i < player.idx - BEHIND) {
     const p = platforms.shift(); world.remove(p.group); p.extra.forEach(c => world.remove(c));
     if (p.chair) p.chair.traverse(m => m.name === 'beam' && m.geometry.dispose());
@@ -269,7 +298,7 @@ const GEO = {
   hoop: new THREE.TorusGeometry(0.63, 0.045, 8, 26).rotateY(Math.PI / 2)
 };
 function spawnObstacle() {
-  const idx = Math.min(player.idx + 10, gen.i - 1), p = plat(idx), kind = pick(['tire', 'tire', 'log', 'log', 'barrel']);
+  const idx = Math.min(player.idx + 10, shown), p = plat(idx), kind = pick(['tire', 'tire', 'log', 'log', 'barrel']);
   const group = new THREE.Group(), roll = new THREE.Group(); group.add(roll);
   const add = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = true; roll.add(o); return o; };
   let r, half;
@@ -297,7 +326,7 @@ function stepObstacles(h) {
     o.vy -= GRAVITY * h; const prev = o.y; o.y += o.vy * h;
     for (const p of platforms) {
       const g = p.y + o.r;
-      if (o.vy <= 0 && prev >= g - 0.35 && o.y <= g && inside(p, o.x, o.z, 0.1)) {
+      if (p.shown && o.vy <= 0 && prev >= g - 0.35 && o.y <= g && inside(p, o.x, o.z, 0.1)) {
         if (o.vy < -5) { const q = Math.hypot(o.x - player.x, o.z - player.z); if (q < 26) sfx.thud(1 - q / 26); o.vy *= -0.32; } else o.vy = 0;
         o.y = g;
       }
@@ -375,6 +404,7 @@ function reset() {
   if (platforms.length) clearWorld();
   gen = { i: 0, heading: 0, stairs: 0, chairAt: 11 + (Math.random() * 6 | 0) };
   Object.assign(player, { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, on: null, idx: 0, coyote: 0, buffer: 0, stun: 0, safe: 0, fly: null, speed: 0 });
+  shown = -1; setBeat(0); pulse = 0;
   streamWorld(); player.on = platforms[0];
   score = 0; milestone = 100; obsTimer = 7; shake = 0; camYaw = 0;
   best = myBest();
@@ -445,13 +475,13 @@ function stepPlayer(h) {
   }
   if (p.on) {
     let g = null;
-    for (const q of platforms) if (q.y > p.y - 0.45 && q.y < p.y + STEP_UP && inside(q, p.x, p.z, EDGE) && (!g || q.y > g.y)) g = q;
+    for (const q of platforms) if (q.shown && q.y > p.y - 0.45 && q.y < p.y + STEP_UP && inside(q, p.x, p.z, EDGE) && (!g || q.y > g.y)) g = q;
     if (g) { p.on = g; p.y = g.y; p.vy = 0; } else { p.on = null; p.coyote = COYOTE; p.vy = 0; }
   } else {
     const prev = p.y; p.vy = Math.max(-38, p.vy - GRAVITY * h); p.y += p.vy * h;
     if (p.vy <= 0) for (const q of platforms) {
       // 발끝이 살짝 모자라도 올라설 수 있게 0.3m 여유
-      if (prev >= q.y - 0.3 && p.y <= q.y + 0.001 && inside(q, p.x, p.z, EDGE)) {
+      if (q.shown && prev >= q.y - 0.3 && p.y <= q.y + 0.001 && inside(q, p.x, p.z, EDGE)) {
         const v = -p.vy; p.on = q; p.y = q.y; p.vy = 0;
         jeans.squash = clamp(v / 60, 0.06, 0.28); sfx.land(v / 25); burst(p.x, p.y + 0.05, p.z, 5, () => 0xffffff, 2, 0.35); break;
       }
@@ -464,16 +494,15 @@ function stepPlayer(h) {
 }
 
 function step(h) {
-  time += h;
+  time += h; stepBeat(h);
   stepPlatforms(h);
   if (state !== 'menu') stepObstacles(h);
   if (state === 'menu') return;
   stepPlayer(h);
   if (state !== 'play') return;
   streamWorld();
-  if (player.idx > 5 && !player.fly && (obsTimer -= h) < 0) {
-    spawnObstacle(); const d = Math.min(1, player.idx / 160); obsTimer = lerp(rand(5, 8), rand(2.6, 4.2), d);
-  }
+  if (player.idx > 5 && !player.fly) obsTimer -= h;
+  music.mood(score, !!player.fly);
   const m = Math.floor(score);
   if (m >= milestone) { toast(`${milestone}m 돌파!`); sfx.milestone(); milestone += 100; }
   const ref = plat(Math.max(platforms[0].i, player.idx - 3));
@@ -492,11 +521,19 @@ function adapt(ms) {
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = clamp((now - last) / 1000 || 0, 0, 0.1); adapt(now - last); last = now;
-  accu += dt; while (accu >= H) { step(H); accu -= H; }
+  syncBeat(); accu += dt; while (accu >= H) { step(H); accu -= H; }
   draw(dt);
 }
 function draw(dt) {
-  for (const p of platforms) p.group.position.set(p.x, p.y, p.z);
+  pulse *= Math.exp(-dt * 7);
+  const beatGlow = calm ? 0 : pulse;
+  for (const m of [...MAT.tops, MAT.stair, MAT.move, MAT.sink]) m.emissive.copy(m.color).multiplyScalar(beatGlow * 0.2);
+  for (const p of platforms) {
+    let k = 1;
+    if (p.shown && p.pop < 1) { p.pop = Math.min(1, p.pop + dt / 0.3); const q = p.pop - 1; k = Math.max(0.01, 1 + 2.7 * q * q * q + 1.7 * q * q); }
+    p.group.position.set(p.x, p.y - (1 - Math.min(1, k)) * 1.2, p.z); p.group.scale.setScalar(k * (1 + beatGlow * 0.025));
+    for (const c of p.extra) { c.userData.s ??= c.scale.x; c.scale.setScalar(c.userData.s * (1 + beatGlow * 0.05)); }
+  }
   for (const o of obstacles) { o.group.position.set(o.x, o.y, o.z); o.group.rotation.y = o.yaw; }
   const p = player, r = jeans.root;
   r.position.set(p.x, p.y, p.z); r.rotation.y = p.yaw;
@@ -507,7 +544,7 @@ function draw(dt) {
   if (ribbon.visible && !p.fly) { ribbon.material.opacity -= dt * 0.6; if (ribbon.material.opacity <= 0) ribbon.visible = false; }
 
   let ground = null;
-  if (!p.on && !p.fly) for (const q of platforms) if (q.y <= p.y + 0.05 && inside(q, p.x, p.z, EDGE) && (!ground || q.y > ground.y)) ground = q;
+  if (!p.on && !p.fly) for (const q of platforms) if (q.shown && q.y <= p.y + 0.05 && inside(q, p.x, p.z, EDGE) && (!ground || q.y > ground.y)) ground = q;
   marker.visible = !!ground; if (ground) marker.position.set(p.x, ground.y + 0.02, p.z);
 
   // 카메라: 길이 이어지는 방향을 따라간다
@@ -569,12 +606,14 @@ async function loadBoards() {
   renderBoards();
 }
 function play() {
-  sfx.unlock(); reset(); state = 'play';
+  sfx.unlock(); reset(); music.start(); setBeat(music.heardBeat() ?? 0); state = 'play';
+  const s = music.current(); $('song').textContent = `♪ ${s.title} · ${Math.round(s.bpm)} BPM`;
   $('menu').hidden = $('over').hidden = true; $('hud').hidden = false; document.activeElement?.blur();
 }
 function gameOver() {
   if (state !== 'play') return;
-  state = 'over'; clearInput(); sfx.fall();
+  state = 'over'; clearInput(); sfx.fall(); music.muffle();
+  $('over').insertBefore($('music'), $('over').querySelector('.board'));
   const m = Math.floor(score), id = runId = newId(); saved = false;
   $('final').textContent = m; $('save').hidden = !qualifies(m); $('save').dataset.m = m; $('saveMsg').textContent = '';
   $('overLead').textContent = m > best ? '내 최고 기록이에요!' : '여기까지 올라왔어요';
@@ -603,6 +642,23 @@ $('save').onsubmit = async e => {
     if (runId === id) $('saveMsg').textContent = '저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.';
   } finally { saving = button.disabled = false; }
 };
+
+/* ───────── 음악 고르기 ───────── */
+let fileTurn = 0;
+function showMusic(msg) {
+  const file = music.getMode() === 'file';
+  $('mRandom').setAttribute('aria-pressed', !file); $('mFile').setAttribute('aria-pressed', file);
+  $('musicMsg').textContent = msg ?? (file ? `♪ ${music.current().title} · 약 ${Math.round(music.current().bpm)} BPM` : '판마다 새 곡을 만들어요.');
+}
+$('mRandom').onclick = () => { fileTurn++; music.setMode('random'); showMusic(); };
+$('mFile').onclick = () => $('musicFile').click();
+$('musicFile').onchange = async e => {
+  const f = e.target.files[0], turn = ++fileTurn; e.target.value = ''; if (!f) return;
+  showMusic('비트를 찾는 중…');
+  try { const t = await music.loadFile(f); if (turn === fileTurn) { music.setTrack(t); showMusic(); } }
+  catch (err) { if (turn === fileTurn) showMusic(err.message); }
+};
+showMusic();
 
 /* ───────── 입력 ───────── */
 const keys = {}, stick = { x: 0, y: 0, id: null, ox: 0, oy: 0 };
@@ -636,5 +692,5 @@ addEventListener('pointermove', e => {
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { if (e.pointerId === stick.id) { stick.id = null; stick.x = stick.y = 0; $('stick').hidden = true; } });
 
 reset(); renderBoards(); loadBoards();
-if (location.hash === '#debug') window.__sky = { player, keys, step, draw, jump, play, spawnObstacle, obstacles, plat, setYaw: v => { camYaw = v; }, get camYaw() { return camYaw; }, get state() { return state; }, get score() { return score; }, get platforms() { return platforms; } };
+if (location.hash === '#debug') window.__sky = { music, get beat() { return beat; }, get shown() { return shown; }, player, keys, step, draw, jump, play, spawnObstacle, obstacles, plat, setYaw: v => { camYaw = v; }, get camYaw() { return camYaw; }, get state() { return state; }, get score() { return score; }, get platforms() { return platforms; } };
 requestAnimationFrame(frame);

@@ -19,6 +19,7 @@
 <div id="hud" hidden>
   <div id="height"><span id="meters">0</span><small>m</small></div>
   <div id="best"></div>
+  <div id="song"></div>
   <div id="warn">⚠ 굴러온다!</div>
   <div id="toast" role="status"></div>
 </div>
@@ -31,6 +32,11 @@
   <button id="start" class="go">올라가기</button>
   <p class="keys touch">화면 왼쪽을 끌어 이동, 오른쪽을 눌러 점프</p>
   <p class="keys desk"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 이동 <kbd>Space</kbd> 또는 <kbd>좌클릭</kbd> 점프</p>
+  <div id="music" role="group" aria-label="음악 고르기">
+    <button id="mRandom" type="button">랜덤 작곡</button><button id="mFile" type="button">내 음악 파일</button>
+    <input id="musicFile" type="file" accept="audio/*" hidden>
+    <p id="musicMsg" role="status"></p>
+  </div>
   <section class="patch board"></section>
 </main>
 
