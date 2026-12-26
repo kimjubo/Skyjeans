@@ -622,7 +622,9 @@ function draw(dt) {
     camera.lookAt(wide ? -1.25 : 0, wide ? 1.15 : 0.6, 0);
     camPos.set(0, 4.6, -8.8); camLook.set(0, 1.5, 3);
   } else {
-    let e = Math.atan2(b.bx - a.bx, b.bz - a.bz) - camYaw; e = Math.atan2(Math.sin(e), Math.cos(e)); camYaw += e * (1 - Math.exp(-dt * 1.8));
+    const way = Math.atan2(b.bx - a.bx, b.bz - a.bz);
+    let e = (p.idx ? way : clamp(way, -0.12, 0.12)) - camYaw; // 출발점에서는 빨래가 청바지를 가리지 않게
+    e = Math.atan2(Math.sin(e), Math.cos(e)); camYaw += e * (1 - Math.exp(-dt * 1.8));
     // 비행 중에는 옆으로 돌아 앉은 청바지를 보여주고, 착지 전에 뒤로 돌아온다
     const u = p.fly ? clamp((p.fly.t + 0.75) / (FLIGHT + 0.4), 0, 1) : 0, orbit = camYaw + Math.sin(u * Math.PI) * 2;
     const s = Math.sin(orbit), c = Math.cos(orbit), back = (p.fly ? 7.5 : 8.8) * narrow;
