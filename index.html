@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Skyjeans — 하늘로 걷는 청바지</title>
+<meta name="description" content="청바지 한 벌이 하늘 끝까지 걸어 올라가는 무한 플랫폼 게임">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head>
+<body>
+<canvas id="game" aria-label="Skyjeans 게임 화면"></canvas>
+<div id="rainbow"></div>
+
+<div id="hud" hidden>
+  <div id="height"><span id="meters">0</span><small>m</small></div>
+  <div id="best"></div>
+  <div id="warn">⚠ 굴러온다!</div>
+  <div id="toast" role="status"></div>
+</div>
+<button id="mute" aria-label="소리 끄기" title="소리 (M)">🔊</button>
+<div id="stick" hidden><i></i></div>
+
+<main id="menu" class="screen">
+  <h1>Skyjeans</h1>
+  <p class="lead">청바지 한 벌, 하늘 끝까지.</p>
+  <button id="start" class="go">올라가기</button>
+  <p class="keys touch">화면 왼쪽을 끌어 이동, 오른쪽을 눌러 점프</p>
+  <p class="keys desk"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 이동 <kbd>Space</kbd> 또는 <kbd>좌클릭</kbd> 점프</p>
+  <section class="patch board"></section>
+</main>
+
+<main id="over" class="screen" hidden>
+  <p class="lead" id="overLead">여기까지 올라왔어요</p>
+  <h2><span id="final">0</span><small>m</small></h2>
+  <form id="save">
+    <label for="name">리더보드에 남길 이름 (8자까지)</label>
+    <div><input id="name" maxlength="8" autocomplete="off" spellcheck="false" placeholder="이름"><button>기록하기</button></div>
+  </form>
+  <button id="again" class="go">다시 올라가기</button>
+  <section class="patch board"></section>
+</main>
+
+<noscript>이 게임은 JavaScript가 필요해요.</noscript>
+<script type="module" src="game.js"></script>
+</body>
+</html>
