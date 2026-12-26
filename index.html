@@ -9,8 +9,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&display=swap">
-<link rel="stylesheet" href="style.css">
-<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<link rel="stylesheet" href="style.css?v=3">
+<!-- 배포할 때 v 숫자를 모두 올리면 캐시된 옛 파일과 섞이지 않는다 -->
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","./jeans.js":"./jeans.js?v=3","./audio.js":"./audio.js?v=3","./music.js":"./music.js?v=3","./beats.js":"./beats.js?v=3","./leaderboard.js":"./leaderboard.js?v=3","./config.js":"./config.js?v=3"}}</script>
 </head>
 <body>
 <canvas id="game" aria-label="Skyjeans 게임 화면"></canvas>
@@ -53,6 +54,6 @@
 </main>
 
 <noscript>이 게임은 JavaScript가 필요해요.</noscript>
-<script type="module" src="game.js"></script>
+<script type="module" src="game.js?v=3"></script>
 </body>
 </html>
