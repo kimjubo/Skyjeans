@@ -64,3 +64,5 @@ form button{border:2px dashed var(--thread);background:var(--denim);border-radiu
 body{word-break:keep-all}
 .touch{display:none}
 @media (pointer:coarse){.touch{display:block}.desk{display:none}}
+#saveMsg{font-size:17px;margin-top:7px}
+form button:disabled{opacity:.55;cursor:default}

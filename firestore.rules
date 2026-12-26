@@ -1,0 +1,16 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /scores/{id} {
+      // 누구나 상위 10개까지만 조회
+      allow list: if request.query.limit <= 10;
+      // 이름, 점수, 서버 시각만 새로 추가 가능. 수정과 삭제는 불가
+      allow create: if request.resource.data.keys().hasOnly(['n', 'm', 't'])
+        && request.resource.data.n is string
+        && request.resource.data.n.size() >= 1 && request.resource.data.n.size() <= 16
+        && request.resource.data.m is int
+        && request.resource.data.m > 0 && request.resource.data.m <= 100000
+        && request.resource.data.t == request.time;
+    }
+  }
+}

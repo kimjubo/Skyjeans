@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from './vendor/RoundedBoxGeometry.js';
 import { Jeans } from './jeans.js';
 import * as sfx from './audio.js';
-import { topTen, addScore, qualifies, cleanName } from './leaderboard.js';
+import { online, topTen, refresh, addScore, qualifies, cleanName, newId, myBest, setMyBest } from './leaderboard.js';
 
 const $ = id => document.getElementById(id);
 const { clamp, lerp } = THREE.MathUtils;
@@ -377,9 +377,9 @@ function reset() {
   Object.assign(player, { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, on: null, idx: 0, coyote: 0, buffer: 0, stun: 0, safe: 0, fly: null, speed: 0 });
   streamWorld(); player.on = platforms[0];
   score = 0; milestone = 100; obsTimer = 7; shake = 0; camYaw = 0;
-  best = topTen()[0]?.m || 0;
+  best = myBest();
   ribbon.visible = false; ribN = 0; $('rainbow').classList.remove('on'); jeans.glow(false); jeans.root.rotation.set(0, 0, 0);
-  $('best').textContent = best ? `최고 기록 ${best}m` : '';
+  $('best').textContent = best ? `내 최고 기록 ${best}m` : '';
   $('meters').textContent = '0'; $('warn').classList.remove('on');
 }
 
@@ -544,21 +544,29 @@ function draw(dt) {
 function toast(t) { const e = $('toast'); e.textContent = t; e.classList.remove('on'); void e.offsetWidth; e.classList.add('on'); }
 
 /* ───────── 상태 전환과 리더보드 ───────── */
-function renderBoards(me = -1) {
+let runId = '', saved = false, boardError = false;
+function renderBoards() {
   const list = topTen();
   document.querySelectorAll('.board').forEach(b => {
     b.replaceChildren();
     const h = document.createElement('h3'), sm = document.createElement('small');
-    h.textContent = '리더보드'; sm.textContent = '이 브라우저 TOP 10'; h.append(sm); b.append(h);
-    if (!list.length) { const p = document.createElement('p'); p.textContent = '아직 기록이 없어요. 첫 줄의 주인공이 되어보세요.'; b.append(p); return; }
+    h.textContent = '리더보드'; sm.textContent = online ? '전체 TOP 10' : '이 브라우저 TOP 10'; h.append(sm); b.append(h);
+    const note = t => { const p = document.createElement('p'); p.textContent = t; b.append(p); };
+    if (boardError) return note('순위를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.');
+    if (!list) return note('순위를 불러오는 중…');
+    if (!list.length) return note('아직 기록이 없어요. 첫 줄의 주인공이 되어보세요.');
     const ol = document.createElement('ol');
     list.forEach((r, i) => {
-      const li = document.createElement('li'); if (i === me) li.className = 'me';
+      const li = document.createElement('li'); if (r.id && r.id === runId) li.className = 'me';
       for (const t of [i + 1, r.n, r.m + 'm']) { const s = document.createElement('span'); s.textContent = t; li.append(s); }
       ol.append(li);
     });
     b.append(ol);
   });
+}
+async function loadBoards() {
+  try { await refresh(); boardError = false; } catch { boardError = true; }
+  renderBoards();
 }
 function play() {
   sfx.unlock(); reset(); state = 'play';
@@ -567,22 +575,33 @@ function play() {
 function gameOver() {
   if (state !== 'play') return;
   state = 'over'; clearInput(); sfx.fall();
-  const m = Math.floor(score), q = qualifies(m);
-  $('final').textContent = m; $('save').hidden = !q; $('save').dataset.m = m;
-  $('overLead').textContent = m > best && m > 0 ? '최고 기록이에요!' : '여기까지 올라왔어요';
+  const m = Math.floor(score), id = runId = newId(); saved = false;
+  $('final').textContent = m; $('save').hidden = !qualifies(m); $('save').dataset.m = m; $('saveMsg').textContent = '';
+  $('overLead').textContent = m > best ? '내 최고 기록이에요!' : '여기까지 올라왔어요';
+  setMyBest(m);
   $('hud').hidden = true; renderBoards(); $('over').hidden = false; $('over').scrollTop = 0;
-  if (q && matchMedia('(pointer:fine)').matches) { held = true; $('name').focus(); }
+  if (!$('save').hidden && matchMedia('(pointer:fine)').matches) { held = true; $('name').focus(); }
+  // 그 사이 다른 사람이 올린 기록까지 반영해 다시 판단한다
+  loadBoards().then(() => { if (runId === id && !saved && !saving && state === 'over') $('save').hidden = !qualifies(m); });
 }
 // 이동키를 누른 채 떨어졌을 때 이름 칸에 글자가 연타되지 않게 한다
 let held = false;
 $('name').addEventListener('keydown', e => { if (!e.repeat) held = false; else if (held) e.preventDefault(); });
 $('start').onclick = play; $('again').onclick = play;
-$('save').onsubmit = e => {
+let saving = false;
+$('save').onsubmit = async e => {
   e.preventDefault();
-  if ($('save').hidden) return;
-  const n = cleanName($('name').value);
+  if ($('save').hidden || saving) return;
+  const n = cleanName($('name').value), id = runId, button = $('save').querySelector('button');
   if (!n) { $('name').value = ''; $('name').focus(); return; }
-  $('save').hidden = true; renderBoards(addScore(n, +$('save').dataset.m)); $('again').focus();
+  saving = button.disabled = true; $('saveMsg').textContent = '기록하는 중…';
+  try {
+    await addScore(id, n, +$('save').dataset.m);
+    if (runId === id) { saved = true; $('save').hidden = true; if (state === 'over') $('again').focus(); }
+    await loadBoards();
+  } catch {
+    if (runId === id) $('saveMsg').textContent = '저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.';
+  } finally { saving = button.disabled = false; }
 };
 
 /* ───────── 입력 ───────── */
@@ -616,6 +635,6 @@ addEventListener('pointermove', e => {
 });
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { if (e.pointerId === stick.id) { stick.id = null; stick.x = stick.y = 0; $('stick').hidden = true; } });
 
-reset(); renderBoards();
+reset(); renderBoards(); loadBoards();
 if (location.hash === '#debug') window.__sky = { player, keys, step, draw, jump, play, spawnObstacle, obstacles, plat, setYaw: v => { camYaw = v; }, get camYaw() { return camYaw; }, get state() { return state; }, get score() { return score; }, get platforms() { return platforms; } };
 requestAnimationFrame(frame);
