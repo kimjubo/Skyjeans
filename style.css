@@ -3,12 +3,12 @@
 [hidden]{display:none!important}
 html,body{margin:0;height:100%;overflow:hidden;background:#8fc9ee;color:var(--cream);
   font-family:"Do Hyeon","Apple SD Gothic Neo","Malgun Gothic",sans-serif;user-select:none;-webkit-user-select:none}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+canvas{position:fixed;left:0;top:0;width:100%;height:100vh;height:100dvh;display:block;touch-action:none}
 button,input{font:inherit;color:inherit}
 button{cursor:pointer}
 button:focus-visible,input:focus-visible{outline:3px solid var(--thread);outline-offset:3px}
 
-#hud{position:fixed;inset:0;pointer-events:none;text-align:center;text-shadow:0 3px 0 rgba(21,44,82,.55)}
+#hud{position:fixed;left:0;top:0;width:100%;height:100vh;height:100dvh;pointer-events:none;text-align:center;text-shadow:0 3px 0 rgba(21,44,82,.55)}
 #height{margin-top:max(14px,env(safe-area-inset-top));font-size:clamp(56px,9vw,92px);line-height:1;font-variant-numeric:tabular-nums}
 #height small,h2 small{font-size:.45em;margin-left:.12em;color:var(--thread)}
 #best{font-size:19px}
@@ -28,7 +28,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--thread);outline
 #stick{position:fixed;width:120px;height:120px;margin:-60px;border:3px solid rgba(255,246,226,.6);border-radius:50%;pointer-events:none}
 #stick i{position:absolute;left:35px;top:35px;width:44px;height:44px;border-radius:50%;background:rgba(255,246,226,.75)}
 
-.screen{position:fixed;inset:0;overflow:auto;display:flex;flex-direction:column;align-items:flex-start;gap:14px;
+.screen{position:fixed;left:0;top:0;width:100%;height:100vh;height:100dvh;-webkit-overflow-scrolling:touch;overflow:auto;display:flex;flex-direction:column;align-items:flex-start;gap:14px;
   padding:clamp(20px,5vh,56px) clamp(20px,6vw,90px);
   background:linear-gradient(90deg,rgba(21,44,82,.86),rgba(21,44,82,.5) 42%,transparent 68%)}
 .screen::before,.screen::after{content:"";margin:auto}
@@ -71,3 +71,29 @@ form button:disabled{opacity:.55;cursor:default}
 #musicMsg{font-size:17px;margin-top:8px;max-width:350px;overflow-wrap:anywhere}
 #song{position:absolute;left:18px;bottom:16px;max-width:38vw;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:640px){#song{max-width:none;right:18px;text-align:left}#warn{bottom:60px}}
+
+/* 휴대폰: 노치와 주소창을 피하고, 한 화면에 들어오게 줄인다 */
+#mute{right:max(16px,env(safe-area-inset-right))}
+.screen{padding-left:max(clamp(20px,6vw,90px),env(safe-area-inset-left));padding-right:max(clamp(20px,6vw,90px),env(safe-area-inset-right));padding-bottom:max(clamp(20px,5vh,56px),env(safe-area-inset-bottom))}
+#song{left:max(18px,env(safe-area-inset-left));bottom:max(16px,env(safe-area-inset-bottom))}
+@media (max-width:640px),(max-height:500px){
+  .screen{gap:10px;padding-top:max(14px,env(safe-area-inset-top));padding-bottom:max(14px,env(safe-area-inset-bottom))}
+  h1{font-size:56px}h2{font-size:60px}.lead{font-size:19px}
+  .go{font-size:23px;padding:10px 28px 8px}
+  .keys{line-height:1.5}
+  #height{font-size:54px}#best{font-size:16px}
+  .patch{padding:13px 20px 26px}.patch h3{font-size:19px;margin-bottom:5px;padding-bottom:6px}
+  .patch ol{font-size:15px}.patch li{padding:1px 0}.patch li.me{padding:1px 8px}.patch p{padding:4px 0 8px;font-size:15px}
+  form label{font-size:16px;margin-bottom:4px}form input{flex:1;min-width:0;width:auto;font-size:18px;padding:8px 12px}form button{font-size:17px;padding:6px 13px;flex:none}
+  #music button{font-size:16px;padding:6px 12px 4px}#musicMsg{font-size:15px;margin-top:5px}
+  #mute{width:42px;height:42px}
+}
+/* 가로로 든 휴대폰: 왼쪽 조작, 오른쪽 순위의 두 칸 배치 */
+@media (max-height:500px) and (min-width:560px){
+  .screen{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,300px);column-gap:32px;align-content:center;justify-items:start;padding-right:max(76px,env(safe-area-inset-right));background:rgba(21,44,82,.62)}
+  .screen::before,.screen::after{display:none}
+  .screen>*{grid-column:1}
+  .screen>.board{grid-column:2;grid-row:1/span 6;align-self:center}
+  h1{font-size:50px}h2{font-size:48px}#height{font-size:44px}
+  #song{bottom:10px}#warn{bottom:12px}
+}

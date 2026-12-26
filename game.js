@@ -11,10 +11,11 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const pick = a => a[Math.random() * a.length | 0];
 
 /* ───────── 튜닝 값 ───────── */
-const GRAVITY = 32, JUMP = 13, SPEED = 7.5;
+const GRAVITY = 32, JUMP = 13 * Math.sqrt(1.4), SPEED = 7.5; // 점프 높이 약 3.7m
 const STEP_UP = 0.5, EDGE = 0.24;      // 걸어서 오를 수 있는 단차 / 가장자리 여유
 const COYOTE = 0.12, BUFFER = 0.13;
 const AHEAD = 26, BEHIND = 8, CHAIR_LEAP = 10, FLIGHT = 3;
+const SINK_SHAKE = 1.2, SINK_GONE = 2, SINK_BACK = 4.5; // 구름 발판: 흔들림 → 추락 → 2초에 사라짐 → 다시 생김
 const SHOW_MIN = 4, SHOW_MAX = 10;    // 항상 보장하는 앞쪽 발판 수 / 박자마다 미리 나타나는 최대 수
 const H = 1 / 120;
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -35,11 +36,13 @@ Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, n
 sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03;
 scene.add(hemi, sun, sun.target);
 function resize() {
-  renderer.setSize(innerWidth, innerHeight, false);
-  camera.aspect = innerWidth / innerHeight;
+  // 주소창이 있는 모바일에서도 실제로 보이는 크기에 맞춘다
+  const w = renderer.domElement.clientWidth || innerWidth, h = renderer.domElement.clientHeight || innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
-addEventListener('resize', resize); resize();
+new ResizeObserver(resize).observe(renderer.domElement); resize();
 
 // 고도별 하늘: [높이, 위, 아래, 별]
 const SKY = [
@@ -148,41 +151,94 @@ const world = new THREE.Group(); scene.add(world);
 let platforms = [], gen;
 const plat = i => platforms[i - platforms[0].i];
 
+// 주 경로(platforms)는 언제나 오를 수 있게 이어지고, 갈림길(sides)이 그 옆에 붙는다
+let sides = [], solids = [];
+const rim = (p, s, c) => { // 중심에서 그 방향으로 가장자리까지의 거리
+  const x = Math.abs(s * p.c - c * p.s), z = Math.abs(s * p.s + c * p.c);
+  return Math.min(p.w / 2 / Math.max(x, 1e-3), p.d / 2 / Math.max(z, 1e-3));
+};
+const newPlat = (i, type, yaw) => ({ i, type, fuse: 0, sunk: 0, vs: 0, dx: 0, dy: 0, dz: 0, chair: null, shown: false, pop: 0, extra: [], yaw, s: Math.sin(yaw), c: Math.cos(yaw) });
+const half = v => Math.round(v * 2) / 2;
+function sizePlat(p, d) {
+  if (p.type === 'move') { p.w = 3.5; p.d = 3.5; }
+  else if (p.type === 'sink') { p.w = 3.6; p.d = 3.4; }
+  else if (p.type === 'stair') { p.w = 4; p.d = 1.6; }
+  else { p.w = half(lerp(rand(3, 5.5), rand(2.5, 4.5), d)); p.d = half(lerp(rand(3, 6), rand(2.5, 5), d)); }
+}
+
 function addPlatform() {
   const i = gen.i++, d = Math.min(1, i / 160), prev = platforms[platforms.length - 1];
   const chair = i === gen.chairAt;
   if (chair) { gen.stairs = 0; gen.chairAt = i + (rand(20, 32) | 0); }
   let type = 'normal';
+  const special = prev && (prev.type === 'move' || prev.type === 'sink');
   if (i > 0) {
     if (gen.stairs > 0) { type = 'stair'; gen.stairs--; }
     else if (!chair && i > 3) {
-      const r = Math.random(), special = prev.type === 'move' || prev.type === 'sink';
-      if (r < 0.07) { type = 'stair'; gen.stairs = 4 + (Math.random() * 4 | 0); }
-      else if (i > 6 && !(special && Math.random() < 0.7)) {
-        const s = Math.random();
-        if (s < 0.1 + 0.12 * d) type = 'move'; else if (s < 0.19 + 0.22 * d) type = 'sink';
+      if (Math.random() < 0.08) { type = 'stair'; gen.stairs = 5 + (Math.random() * 5 | 0); gen.curl = pick([-1, 1]) * rand(0.08, 0.2); }
+      else if (!(special && Math.random() < 0.45)) {
+        const q = Math.random();
+        if (q < 0.2 + 0.14 * d) type = 'move'; else if (q < 0.38 + 0.26 * d) type = 'sink';
       }
     }
   }
-  const p = { i, type, t: rand(0, 6), sunk: 0, vs: 0, touched: 0, dx: 0, dy: 0, dz: 0, chair: null, shown: false, pop: 0 };
-  let gap = lerp(rand(0.7, 1.7), rand(1.8, 3.2), d), rise = rand(0.8, lerp(1.3, 1.65, d));
-  if (i === 0) { p.w = 9; p.d = 9; }
-  else if (type === 'stair') { p.w = 4; p.d = 1.6; if (prev.type === 'stair') { gap = -0.05; rise = 0.4; } }
-  else if (type === 'move') { p.w = 3.5; p.d = 3.5; }
-  else if (type === 'sink') { p.w = 3.6; p.d = 3.4; }
-  else {
-    p.w = Math.round(lerp(rand(4, 5.5), rand(3, 4.5), d) * 2) / 2;
-    p.d = Math.round(lerp(rand(3.5, 7), rand(2.5, 6), d) * 2) / 2;
-    if (chair) { p.w = 5; p.d = 5; }
+  const spiral = type === 'stair' && prev.type === 'stair';
+  let dir = gen.heading, yaw = gen.heading;
+  if (spiral) dir = yaw = gen.heading = clamp(gen.heading + gen.curl, -1.2, 1.2);
+  else if (i > 0) {
+    // 좌우로 꺾이는 지그재그
+    gen.heading = clamp(gen.heading + rand(-0.3, 0.3), -0.9, 0.9);
+    gen.zig = Math.random() < 0.75 ? -gen.zig : gen.zig;
+    dir = gen.heading + gen.zig * rand(0.15, lerp(0.65, 0.95, d));
+    yaw = gen.heading + (type === 'stair' ? 0 : rand(-0.35, 0.35));
   }
-  if (i > 0 && !(type === 'stair' && prev.type === 'stair')) gen.heading = clamp(gen.heading + rand(-0.27, 0.27), -1, 1);
-  p.yaw = gen.heading;
-  p.s = Math.sin(p.yaw); p.c = Math.cos(p.yaw);
+  const p = newPlat(i, type, yaw); sizePlat(p, d);
+  if (i === 0) { p.w = p.d = 9; }
+  if (chair) { p.w = p.d = 5; }
+
+  let gap = lerp(rand(0.8, 2), rand(1.8, 3.2), d), rise = rand(0.8, 1.6);
+  if (spiral) { gap = -0.12; rise = 0.4; }
+  else if (i > 3 && !special && type !== 'move' && type !== 'sink') {
+    const q = Math.random(); // 높은 턱, 또는 한 번 내려갔다 오르는 길
+    if (q < 0.24) { rise = rand(2, 2.6); gap = Math.min(gap, 2); } else if (q < 0.38) rise = rand(-0.9, 0);
+  } else gap = Math.min(gap, 2.4);
   if (i === 0) { p.bx = p.by = p.bz = 0; }
   else {
-    const dist = prev.d / 2 + p.d / 2 + gap;
-    p.bx = prev.bx + p.s * dist; p.bz = prev.bz + p.c * dist; p.by = prev.by + rise;
+    const sn = Math.sin(dir), cs = Math.cos(dir), dist = rim(prev, sn, cs) + rim(p, sn, cs) + gap;
+    p.bx = prev.bx + sn * dist; p.bz = prev.bz + cs * dist; p.by = prev.by + rise;
   }
+  buildPlat(p, chair);
+  if (i % 2 === 0) for (const side of [-1, 1]) {
+    const c = new THREE.Mesh(pick(cloudGeos), MAT.cloud), o = side * rand(24, 64), f = rand(-8, 30);
+    c.position.set(p.x + p.c * o + p.s * f, p.y + rand(-16, 14), p.z - p.s * o + p.c * f);
+    c.scale.setScalar(rand(0.9, 2.6)); c.rotation.y = rand(0, 6);
+    world.add(c); p.extra.push(c);
+  }
+  platforms.push(p); solids.push(p);
+  if (i > 4) addSide(plat(i - 2), d);
+}
+
+// 두 칸 앞까지 길이 정해진 뒤, 겹치지 않는 자리에만 갈림길을 놓는다
+function addSide(m, d) {
+  if (m.i < 2 || (m.type === 'stair' && m.i % 3)) return;
+  if (gen.branch <= 0) { gen.branch = 2 + (Math.random() * 5 | 0); gen.branchSide = -gen.branchSide; }
+  gen.branch--;
+  for (const side of [gen.branchSide, -gen.branchSide]) {
+    const q = Math.random(), type = q < 0.5 ? 'normal' : q < 0.72 ? 'move' : 'sink';
+    const p = newPlat(m.i, type, m.yaw + rand(-0.5, 0.5)); sizePlat(p, d);
+    if (type === 'normal') { p.w = half(rand(2, 3.5)); p.d = half(rand(2, 3.5)); }
+    const a = m.yaw + rand(-0.3, 0.3), sn = side * Math.cos(a), cs = -side * Math.sin(a);
+    const dist = rim(m, sn, cs) + rim(p, sn, cs) + rand(1, 2.4) + (m.type === 'move' ? 1 : 0) + (type === 'move' ? 1 : 0);
+    p.bx = m.bx + sn * dist; p.bz = m.bz + cs * dist; p.by = m.by + rand(-0.5, 1.6);
+    const size = b => Math.hypot(b.w, b.d) / 2 + (b.type === 'move' ? 1 : 0);
+    if (solids.some(b => Math.abs(b.by - p.by) < 3.2 && Math.hypot(b.bx - p.bx, b.bz - p.bz) < (size(b) + size(p)) * 0.86)) continue;
+    buildPlat(p, false); sides.push(p); solids.push(p);
+    if (Math.random() < 0.2) return; // 대개 양쪽에 하나씩
+  }
+}
+
+function buildPlat(p, chair) {
+  const { i, type } = p, d = Math.min(1, i / 160);
   p.x = p.bx; p.y = p.by; p.z = p.bz;
   if (type === 'move') { p.vert = Math.random() < 0.3; p.amp = p.vert ? 0.7 : lerp(1.1, 1.9, Math.random() * (0.5 + d / 2)); p.off = (Math.random() * 4 | 0) / 4; }
 
@@ -209,14 +265,6 @@ function addPlatform() {
   g.rotation.y = p.yaw; g.position.set(p.x, p.y, p.z);
   g.visible = false;
   world.add(g);
-  p.extra = [];
-  if (i % 2 === 0) for (const side of [-1, 1]) {
-    const c = new THREE.Mesh(pick(cloudGeos), MAT.cloud), o = side * rand(16, 60), f = rand(-8, 30);
-    c.position.set(p.x + p.c * o + p.s * f, p.y + rand(-16, 14), p.z - p.s * o + p.c * f);
-    c.scale.setScalar(rand(0.9, 2.6)); c.rotation.y = rand(0, 6);
-    world.add(c); p.extra.push(c);
-  }
-  platforms.push(p);
 }
 
 function decorateStart(g) { // 빨랫줄에서 탈출한 청바지
@@ -231,8 +279,11 @@ function decorateStart(g) { // 빨랫줄에서 탈출한 청바지
 
 // 발판은 박자마다 하나씩 나타난다
 let shown = -1, beat = 0, beatRate = 2, lastBeat = 0, lastQuarter = 0, pulse = 0;
-function reveal() { const p = plat(++shown); p.shown = p.group.visible = true; }
-const canReveal = () => state === 'play' && shown < Math.min(player.idx + SHOW_MAX, gen.i - 1);
+function reveal() {
+  shown++;
+  for (const p of solids) if (p.i === shown) p.shown = p.group.visible = true;
+}
+const canReveal = () => state === 'play' && shown < Math.min(player.idx + SHOW_MAX, gen.i - 3); // 갈림길까지 정해진 칸만
 music.onPop(canReveal);
 function stepBeat(h) {
   beat += beatRate * h;
@@ -254,14 +305,19 @@ function syncBeat() { // 귀에 들리는 박자를 부드럽게 따라간다
 function setBeat(b) { beat = b; lastBeat = Math.floor(b); lastQuarter = Math.floor(b * 4); }
 
 function stepPlatforms(h) {
-  for (const p of platforms) {
+  for (const p of solids) {
     const ox = p.x, oy = p.y, oz = p.z;
     if (p.type === 'move') {
       const o = Math.sin((beat / 8 + p.off) * Math.PI * 2) * p.amp; // 여덟 박자에 한 번 왕복
       if (p.vert) p.y = p.by + o; else { p.x = p.bx + p.c * o; p.z = p.bz - p.s * o; }
     } else if (p.type === 'sink') {
-      if (player.on === p) { p.touched += h; if (p.touched > 0.3) { p.vs = Math.min(4, p.vs + h * 2.4); p.sunk += p.vs * h; } }
-      else { p.touched = 0; p.vs = 0; p.sunk = Math.max(0, p.sunk - h * 1.5); }
+      if (player.on === p && !p.fuse) p.fuse = h;
+      if (p.fuse) {
+        p.fuse += h;
+        if (p.fuse > SINK_SHAKE && p.shown) { p.vs += GRAVITY * h; p.sunk += p.vs * h; }
+        if (p.fuse > SINK_GONE && p.shown) p.shown = p.group.visible = false;
+        if (p.fuse > SINK_BACK) { p.fuse = p.sunk = p.vs = p.pop = 0; p.shown = p.group.visible = true; }
+      }
       p.y = p.by - p.sunk;
     }
     p.dx = p.x - ox; p.dy = p.y - oy; p.dz = p.z - oz;
@@ -274,15 +330,17 @@ function inside(p, x, z, m) {
 function clearWorld() {
   for (const o of obstacles) scene.remove(o.group);
   obstacles.length = 0;
-  for (const p of platforms) { world.remove(p.group); p.extra.forEach(c => world.remove(c)); }
-  platforms = [];
+  for (const p of solids) { world.remove(p.group); p.extra.forEach(c => world.remove(c)); }
+  platforms = []; sides = []; solids = [];
 }
 function streamWorld() {
   while (gen.i <= player.idx + AHEAD) addPlatform();
-  while (shown < Math.min(player.idx + SHOW_MIN, gen.i - 1)) reveal();
+  while (shown < Math.min(player.idx + SHOW_MIN, gen.i - 3)) reveal();
   while (platforms[0].i < player.idx - BEHIND) {
     const p = platforms.shift(); world.remove(p.group); p.extra.forEach(c => world.remove(c));
     if (p.chair) p.chair.traverse(m => m.name === 'beam' && m.geometry.dispose());
+    for (const q of sides) if (q.i <= p.i) world.remove(q.group);
+    sides = sides.filter(q => q.i > p.i); solids = [...platforms, ...sides];
   }
 }
 
@@ -318,18 +376,26 @@ function stepObstacles(h) {
   for (let n = obstacles.length - 1; n >= 0; n--) {
     const o = obstacles[n]; let t = o.idx >= platforms[0].i ? plat(o.idx) : null;
     if (!t || o.idx < player.idx - 5 || o.y < t.y - 18) { scene.remove(o.group); obstacles.splice(n, 1); continue; }
-    const dx = t.x + t.c * o.lat - o.x, dz = t.z - t.s * o.lat - o.z, len = Math.hypot(dx, dz);
+    const lat = clamp(o.lat, 0.6 - t.w / 2, t.w / 2 - 0.6), dx = t.x + t.c * lat - o.x, dz = t.z - t.s * lat - o.z, len = Math.hypot(dx, dz);
     if (len < 0.35) { o.idx--; continue; }
     o.dx = dx / len; o.dz = dz / len;
     o.x += o.dx * o.speed * h; o.z += o.dz * o.speed * h;
     const yaw = Math.atan2(-o.dx, -o.dz); let e = yaw - o.yaw; e = Math.atan2(Math.sin(e), Math.cos(e)); o.yaw += e * Math.min(1, h * 6);
     o.vy -= GRAVITY * h; const prev = o.y; o.y += o.vy * h;
-    for (const p of platforms) {
+    let held = false;
+    for (const p of solids) {
       const g = p.y + o.r;
+      if (p.shown && o.y > g - 0.35 && o.y < g + 1 && inside(p, o.x, o.z, 0.1)) held = true;
       if (p.shown && o.vy <= 0 && prev >= g - 0.35 && o.y <= g && inside(p, o.x, o.z, 0.1)) {
         if (o.vy < -5) { const q = Math.hypot(o.x - player.x, o.z - player.z); if (q < 26) sfx.thud(1 - q / 26); o.vy *= -0.32; } else o.vy = 0;
-        o.y = g;
+        o.y = g; o.hop = false;
       }
+    }
+    // 발판을 벗어나는 순간, 다음 발판에 닿을 만큼 튀어 오른다
+    if (!held && !o.hop) {
+      o.hop = true;
+      const T = Math.max(0.15, (len - rim(t, o.dx, o.dz) + 0.7) / o.speed);
+      o.vy = clamp((t.y + o.r - o.y) / T + GRAVITY * T / 2, o.vy, 17);
     }
     o.roll.rotation.x -= o.speed / o.r * h;
     if (state === 'play' && player.safe <= 0 && !player.fly) {
@@ -402,7 +468,7 @@ const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 
 function reset() {
   if (platforms.length) clearWorld();
-  gen = { i: 0, heading: 0, stairs: 0, chairAt: 11 + (Math.random() * 6 | 0) };
+  gen = { i: 0, heading: 0, stairs: 0, curl: 0, zig: pick([-1, 1]), branch: 0, branchSide: pick([-1, 1]), chairAt: 11 + (Math.random() * 6 | 0) };
   Object.assign(player, { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, on: null, idx: 0, coyote: 0, buffer: 0, stun: 0, safe: 0, fly: null, speed: 0 });
   shown = -1; setBeat(0); pulse = 0;
   streamWorld(); player.on = platforms[0];
@@ -415,7 +481,7 @@ function reset() {
 
 function sitDown(p) {
   const target = p.i + CHAIR_LEAP;
-  while (gen.i <= target + 2) addPlatform();
+  while (gen.i <= target + 8) addPlatform();
   const dest = plat(target);
   if (dest.type === 'move' || dest.type === 'sink') { dest.type = 'normal'; } // 착지점은 멈춰 둔다
   const pts = [new THREE.Vector3(p.x, p.y, p.z)];
@@ -475,11 +541,11 @@ function stepPlayer(h) {
   }
   if (p.on) {
     let g = null;
-    for (const q of platforms) if (q.shown && q.y > p.y - 0.45 && q.y < p.y + STEP_UP && inside(q, p.x, p.z, EDGE) && (!g || q.y > g.y)) g = q;
+    for (const q of solids) if (q.shown && q.y > p.y - 0.45 && q.y < p.y + STEP_UP && inside(q, p.x, p.z, EDGE) && (!g || q.y > g.y)) g = q;
     if (g) { p.on = g; p.y = g.y; p.vy = 0; } else { p.on = null; p.coyote = COYOTE; p.vy = 0; }
   } else {
     const prev = p.y; p.vy = Math.max(-38, p.vy - GRAVITY * h); p.y += p.vy * h;
-    if (p.vy <= 0) for (const q of platforms) {
+    if (p.vy <= 0) for (const q of solids) {
       // 발끝이 살짝 모자라도 올라설 수 있게 0.3m 여유
       if (q.shown && prev >= q.y - 0.3 && p.y <= q.y + 0.001 && inside(q, p.x, p.z, EDGE)) {
         const v = -p.vy; p.on = q; p.y = q.y; p.vy = 0;
@@ -488,7 +554,7 @@ function stepPlayer(h) {
     }
   }
   if (p.on) {
-    p.idx = p.on.i; score = Math.max(score, p.on.type === 'normal' || p.on.type === 'stair' ? p.y : p.on.by - (p.on.sunk || 0));
+    p.idx = p.on.i; score = Math.max(score, p.on.type === 'normal' || p.on.type === 'stair' ? p.y : p.on.by - p.on.sunk);
     if (p.on.chair && Math.hypot(p.x - p.on.x, p.z - p.on.z) < 1.15) sitDown(p.on);
   }
 }
@@ -506,7 +572,7 @@ function step(h) {
   const m = Math.floor(score);
   if (m >= milestone) { toast(`${milestone}m 돌파!`); sfx.milestone(); milestone += 100; }
   const ref = plat(Math.max(platforms[0].i, player.idx - 3));
-  if (!player.fly && player.y < Math.min(ref.y, plat(player.idx).by) - 11) gameOver();
+  if (!player.fly && player.y < Math.min(ref.by, plat(player.idx).by) - 11) gameOver();
 }
 
 /* ───────── 화면 갱신 ───────── */
@@ -527,11 +593,11 @@ function frame(now) {
 function draw(dt) {
   pulse *= Math.exp(-dt * 7);
   const beatGlow = calm ? 0 : pulse;
-  for (const m of [...MAT.tops, MAT.stair, MAT.move, MAT.sink]) m.emissive.copy(m.color).multiplyScalar(beatGlow * 0.2);
-  for (const p of platforms) {
+  for (const p of solids) {
     let k = 1;
     if (p.shown && p.pop < 1) { p.pop = Math.min(1, p.pop + dt / 0.3); const q = p.pop - 1; k = Math.max(0.01, 1 + 2.7 * q * q * q + 1.7 * q * q); }
-    p.group.position.set(p.x, p.y - (1 - Math.min(1, k)) * 1.2, p.z); p.group.scale.setScalar(k * (1 + beatGlow * 0.025));
+    const shake = p.fuse && p.fuse < SINK_SHAKE + 0.2 ? Math.sin(time * 55) * 0.07 * Math.min(1, p.fuse * 2) : 0; // 곧 떨어진다는 신호
+    p.group.position.set(p.x + shake, p.y - (1 - Math.min(1, k)) * 1.2, p.z); p.group.scale.setScalar(k);
     for (const c of p.extra) { c.userData.s ??= c.scale.x; c.scale.setScalar(c.userData.s * (1 + beatGlow * 0.05)); }
   }
   for (const o of obstacles) { o.group.position.set(o.x, o.y, o.z); o.group.rotation.y = o.yaw; }
@@ -544,9 +610,10 @@ function draw(dt) {
   if (ribbon.visible && !p.fly) { ribbon.material.opacity -= dt * 0.6; if (ribbon.material.opacity <= 0) ribbon.visible = false; }
 
   let ground = null;
-  if (!p.on && !p.fly) for (const q of platforms) if (q.shown && q.y <= p.y + 0.05 && inside(q, p.x, p.z, EDGE) && (!ground || q.y > ground.y)) ground = q;
+  if (!p.on && !p.fly) for (const q of solids) if (q.shown && q.y <= p.y + 0.05 && inside(q, p.x, p.z, EDGE) && (!ground || q.y > ground.y)) ground = q;
   marker.visible = !!ground; if (ground) marker.position.set(p.x, ground.y + 0.02, p.z);
 
+  const narrow = lerp(1.35, 1, clamp((camera.aspect - 0.45) / 0.75, 0, 1)); // 세로 화면에서는 뒤로 물러나 좌우를 더 보여준다
   // 카메라: 길이 이어지는 방향을 따라간다
   const a = plat(clamp(p.idx, platforms[0].i, gen.i - 4)), b = plat(a.i + 3);
   if (state === 'menu') {
@@ -558,17 +625,17 @@ function draw(dt) {
     let e = Math.atan2(b.bx - a.bx, b.bz - a.bz) - camYaw; e = Math.atan2(Math.sin(e), Math.cos(e)); camYaw += e * (1 - Math.exp(-dt * 1.8));
     // 비행 중에는 옆으로 돌아 앉은 청바지를 보여주고, 착지 전에 뒤로 돌아온다
     const u = p.fly ? clamp((p.fly.t + 0.75) / (FLIGHT + 0.4), 0, 1) : 0, orbit = camYaw + Math.sin(u * Math.PI) * 2;
-    const s = Math.sin(orbit), c = Math.cos(orbit), back = p.fly ? 7.5 : 8.8;
+    const s = Math.sin(orbit), c = Math.cos(orbit), back = (p.fly ? 7.5 : 8.8) * narrow;
     const k = 1 - Math.exp(-dt * 9), ky = 1 - Math.exp(-dt * 5);
     if (state === 'play') {
-      camPos.x += (p.x - s * back - camPos.x) * k; camPos.z += (p.z - c * back - camPos.z) * k; camPos.y += (p.y + (p.fly ? 2.8 : 4.6) - camPos.y) * (p.fly ? k : ky);
+      camPos.x += (p.x - s * back - camPos.x) * k; camPos.z += (p.z - c * back - camPos.z) * k; camPos.y += (p.y + (p.fly ? 2.8 : 4.6) * narrow - camPos.y) * (p.fly ? k : ky);
     }
     camLook.x += (p.x + s * 3 - camLook.x) * k; camLook.z += (p.z + c * 3 - camLook.z) * k; camLook.y += (p.y + 1.6 - camLook.y) * ky;
     camera.position.copy(camPos);
     shake = Math.max(0, shake - dt); if (shake) { camera.position.x += rand(-1, 1) * shake * 0.5; camera.position.y += rand(-1, 1) * shake * 0.5; }
     camera.lookAt(camLook);
   }
-  const portrait = camera.aspect < 0.8 ? 14 : 0, fov = (p.fly && p.fly.t > 0 ? 74 : 58) + portrait;
+  const portrait = lerp(16, 0, clamp((camera.aspect - 0.45) / 0.75, 0, 1)), fov = (p.fly && p.fly.t > 0 ? 74 : 58) + portrait;
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * (1 - Math.exp(-dt * 4)); camera.updateProjectionMatrix(); }
   sky.position.copy(camera.position); stars.position.copy(camera.position);
   sun.position.set(p.x - 13, p.y + 30, p.z - 9); sun.target.position.set(p.x, p.y, p.z + 5);
@@ -692,5 +759,5 @@ addEventListener('pointermove', e => {
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { if (e.pointerId === stick.id) { stick.id = null; stick.x = stick.y = 0; $('stick').hidden = true; } });
 
 reset(); renderBoards(); loadBoards();
-if (location.hash === '#debug') window.__sky = { music, get beat() { return beat; }, get shown() { return shown; }, player, keys, step, draw, jump, play, spawnObstacle, obstacles, plat, setYaw: v => { camYaw = v; }, get camYaw() { return camYaw; }, get state() { return state; }, get score() { return score; }, get platforms() { return platforms; } };
+if (location.hash === '#debug') window.__sky = { music, get beat() { return beat; }, get shown() { return shown; }, player, keys, step, draw, jump, play, spawnObstacle, obstacles, plat, setYaw: v => { camYaw = v; }, get camYaw() { return camYaw; }, get state() { return state; }, get score() { return score; }, get platforms() { return platforms; }, get solids() { return solids; } };
 requestAnimationFrame(frame);
