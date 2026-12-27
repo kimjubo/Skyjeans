@@ -9,9 +9,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&display=swap">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 <!-- 배포할 때 v 숫자를 모두 올리면 캐시된 옛 파일과 섞이지 않는다 -->
-<script type="importmap">{"imports":{"three":"./vendor/three.module.js","./jeans.js":"./jeans.js?v=5","./audio.js":"./audio.js?v=5","./music.js":"./music.js?v=5","./beats.js":"./beats.js?v=5","./leaderboard.js":"./leaderboard.js?v=5","./config.js":"./config.js?v=5"}}</script>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","./jeans.js":"./jeans.js?v=6","./audio.js":"./audio.js?v=6","./music.js":"./music.js?v=6","./beats.js":"./beats.js?v=6","./leaderboard.js":"./leaderboard.js?v=6","./config.js":"./config.js?v=6"}}</script>
 </head>
 <body>
 <canvas id="game" aria-label="Skyjeans 게임 화면"></canvas>
@@ -19,6 +19,7 @@
 
 <div id="hud" hidden>
   <div id="height"><span id="meters">0</span><small>m</small></div>
+  <div id="purse"><i></i><span id="coins">0</span></div>
   <div id="best"></div>
   <div id="song"></div>
   <div id="warn">⚠ 굴러온다!</div>
@@ -44,6 +45,7 @@
 <main id="over" class="screen" hidden>
   <p class="lead" id="overLead">여기까지 올라왔어요</p>
   <h2><span id="final">0</span><small>m</small></h2>
+  <p id="sum"></p>
   <form id="save">
     <label for="name">리더보드에 남길 이름 (8자까지)</label>
     <div><input id="name" maxlength="8" autocomplete="off" spellcheck="false" placeholder="이름"><button>기록하기</button></div>
@@ -54,6 +56,6 @@
 </main>
 
 <noscript>이 게임은 JavaScript가 필요해요.</noscript>
-<script type="module" src="game.js?v=5"></script>
+<script type="module" src="game.js?v=6"></script>
 </body>
 </html>

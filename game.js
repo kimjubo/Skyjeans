@@ -16,7 +16,7 @@ const STEP_UP = 0.5, EDGE = 0.24;      // 걸어서 오를 수 있는 단차 / �
 const COYOTE = 0.12, BUFFER = 0.13;
 const AHEAD = 26, BEHIND = 8, CHAIR_LEAP = 10, FLIGHT = 3;
 const SINK_SHAKE = 1.2, SINK_GONE = 2, SINK_BACK = 4.5; // 구름 발판: 흔들림 → 추락 → 2초에 사라짐 → 다시 생김
-const SHOW_MIN = 4, SHOW_MAX = 10;    // 항상 보장하는 앞쪽 발판 수 / 박자마다 미리 나타나는 최대 수
+const SHOW_DIST = 5;                 // 청바지에서 이 거리(m) 안에 든 발판만 박자에 맞춰 나타난다
 const H = 1 / 120;
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 
@@ -105,7 +105,7 @@ const MAT = {
   cloud: std(0xffffff, { emissive: 0x8aa0c8, emissiveIntensity: 0.25 }),
   sink: std(0xb9bfe0),
   gold: std(0xffc21c, { metalness: 0.35, roughness: 0.28, emissive: 0xc06a00, emissiveIntensity: 0.45 }),
-  grass: std(0x86c97a), velvet: std(0xd8324a),
+  grass: std(0x86c97a), coin: std(0xffd84a, { emissive: 0xb87800, emissiveIntensity: 0.5 }), velvet: std(0xd8324a),
   rubber: std(0x24262b), rim: std(0xc9d0d8, { metalness: 0.4, roughness: 0.4 }),
   bark: std(0x7a4a28), wood: std(0xe2b277), ring: std(0xb67c45),
   barrel: std(0xc8372d), hoop: std(0xf4efe2),
@@ -157,7 +157,7 @@ const rim = (p, s, c) => { // 중심에서 그 방향으로 가장자리까지�
   const x = Math.abs(s * p.c - c * p.s), z = Math.abs(s * p.s + c * p.c);
   return Math.min(p.w / 2 / Math.max(x, 1e-3), p.d / 2 / Math.max(z, 1e-3));
 };
-const newPlat = (i, type, yaw) => ({ i, type, fuse: 0, sunk: 0, vs: 0, dx: 0, dy: 0, dz: 0, chair: null, shown: false, pop: 0, extra: [], yaw, s: Math.sin(yaw), c: Math.cos(yaw) });
+const newPlat = (i, type, yaw) => ({ i, type, fuse: 0, sunk: 0, vs: 0, dx: 0, dy: 0, dz: 0, chair: null, coins: [], shown: false, pop: 0, extra: [], yaw, s: Math.sin(yaw), c: Math.cos(yaw) });
 const half = v => Math.round(v * 2) / 2;
 function sizePlat(p, d) {
   if (p.type === 'move') { p.w = 3.5; p.d = 3.5; }
@@ -169,7 +169,7 @@ function sizePlat(p, d) {
 function addPlatform() {
   const i = gen.i++, d = Math.min(1, i / 160), prev = platforms[platforms.length - 1];
   const chair = i === gen.chairAt;
-  if (chair) { gen.stairs = 0; gen.chairAt = i + (rand(20, 32) | 0); }
+  if (chair) { gen.stairs = 0; gen.chairAt = i + (rand(40, 64) | 0); }
   let type = 'normal';
   const special = prev && (prev.type === 'move' || prev.type === 'sink');
   if (i > 0) {
@@ -208,6 +208,7 @@ function addPlatform() {
     p.bx = prev.bx + sn * dist; p.bz = prev.bz + cs * dist; p.by = prev.by + rise;
   }
   buildPlat(p, chair);
+  if (i > 1 && !chair && Math.random() < 0.4) addCoins(p);
   if (i % 2 === 0) for (const side of [-1, 1]) {
     const c = new THREE.Mesh(pick(cloudGeos), MAT.cloud), o = side * rand(24, 64), f = rand(-8, 30);
     c.position.set(p.x + p.c * o + p.s * f, p.y + rand(-16, 14), p.z - p.s * o + p.c * f);
@@ -232,8 +233,29 @@ function addSide(m, d) {
     p.bx = m.bx + sn * dist; p.bz = m.bz + cs * dist; p.by = m.by + rand(-0.5, 1.6);
     const size = b => Math.hypot(b.w, b.d) / 2 + (b.type === 'move' ? 1 : 0);
     if (solids.some(b => Math.abs(b.by - p.by) < 3.2 && Math.hypot(b.bx - p.bx, b.bz - p.bz) < (size(b) + size(p)) * 0.86)) continue;
-    buildPlat(p, false); sides.push(p); solids.push(p);
+    buildPlat(p, false); if (Math.random() < 0.65) addCoins(p); sides.push(p); solids.push(p);
     if (Math.random() < 0.2) return; // 대개 양쪽에 하나씩
+  }
+}
+
+const coinGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.08, 24).rotateX(Math.PI / 2);
+const coinRim = new THREE.TorusGeometry(0.34, 0.05, 8, 28), coinMark = new THREE.BoxGeometry(0.09, 0.32, 0.12);
+function addCoins(p) {
+  const n = p.type === 'stair' ? 1 : 1 + (Math.random() * 3 | 0), high = Math.random() < 0.2 ? 2.7 : 0.85; // 가끔은 뛰어야 닿는 높이
+  const along = p.w > p.d, room = Math.max(p.w, p.d) / 2 - 0.6;
+  for (let k = 0; k < n; k++) {
+    const o = n === 1 ? 0 : lerp(-room, room, k / (n - 1)) * 0.8, g = new THREE.Group();
+    g.add(new THREE.Mesh(coinGeo, MAT.coin), new THREE.Mesh(coinRim, MAT.gold), new THREE.Mesh(coinMark, MAT.gold));
+    g.position.set(along ? o : 0, high, along ? 0 : o); p.group.add(g);
+    p.coins.push({ g, x: g.position.x, y: high, z: g.position.z });
+  }
+}
+function takeCoins() {
+  for (const p of solids) if (p.shown && p.coins.length) for (let k = p.coins.length - 1; k >= 0; k--) {
+    const c = p.coins[k], x = p.x + c.x * p.c + c.z * p.s, y = p.y + c.y, z = p.z - c.x * p.s + c.z * p.c;
+    if (Math.hypot(x - player.x, z - player.z) > 0.85 || y < player.y - 0.3 || y > player.y + 1.9) continue;
+    p.group.remove(c.g); p.coins.splice(k, 1); coins++;
+    sfx.coin(); burst(x, y, z, 9, () => 0xffd84a, 3, 0.45);
   }
 }
 
@@ -283,7 +305,11 @@ function reveal() {
   shown++;
   for (const p of solids) if (p.i === shown) p.shown = p.group.visible = true;
 }
-const canReveal = () => state === 'play' && shown < Math.min(player.idx + SHOW_MAX, gen.i - 3); // 갈림길까지 정해진 칸만
+const reach = p => { // 청바지에서 발판 가장자리까지의 수평 거리
+  const dx = player.x - p.x, dz = player.z - p.z;
+  return Math.hypot(Math.max(0, Math.abs(dx * p.c - dz * p.s) - p.w / 2), Math.max(0, Math.abs(dx * p.s + dz * p.c) - p.d / 2));
+};
+const canReveal = () => state === 'play' && shown < gen.i - 3 && solids.some(p => p.i === shown + 1 && reach(p) <= SHOW_DIST);
 music.onPop(canReveal);
 function stepBeat(h) {
   beat += beatRate * h;
@@ -291,10 +317,10 @@ function stepBeat(h) {
     lastBeat = Math.floor(beat); pulse = 1;
     if (canReveal()) reveal();
     if (lastBeat % 4 === 0 && obsTimer < 0 && state === 'play' && !player.fly) { // 장애물은 마디 첫 박에
-      spawnObstacle(); obsTimer = lerp(rand(4.5, 7.5), rand(2, 3.6), Math.min(1, player.idx / 160));
+      spawnObstacle(); obsTimer = lerp(rand(6, 9), rand(2.6, 4.4), Math.min(1, player.idx / 160));
     }
   }
-  if (Math.floor(beat * 4) > lastQuarter) { lastQuarter = Math.floor(beat * 4); if (player.fly && canReveal()) reveal(); }
+  if (Math.floor(beat * 4) > lastQuarter) { lastQuarter = Math.floor(beat * 4); if ((player.fly || plat(shown + 1)?.type === 'stair') && canReveal()) reveal(); } // 계단과 비행은 촘촘하게
 }
 function syncBeat() { // 귀에 들리는 박자를 부드럽게 따라간다
   const b = music.heardBeat(), v = music.bps(); beatRate = v;
@@ -335,7 +361,7 @@ function clearWorld() {
 }
 function streamWorld() {
   while (gen.i <= player.idx + AHEAD) addPlatform();
-  while (shown < Math.min(player.idx + SHOW_MIN, gen.i - 3)) reveal();
+  while (shown < Math.max(1, player.idx)) reveal();
   while (platforms[0].i < player.idx - BEHIND) {
     const p = platforms.shift(); world.remove(p.group); p.extra.forEach(c => world.remove(c));
     if (p.chair) p.chair.traverse(m => m.name === 'beam' && m.geometry.dispose());
@@ -356,7 +382,7 @@ const GEO = {
   hoop: new THREE.TorusGeometry(0.63, 0.045, 8, 26).rotateY(Math.PI / 2)
 };
 function spawnObstacle() {
-  const idx = Math.min(player.idx + 10, shown), p = plat(idx), kind = pick(['tire', 'tire', 'log', 'log', 'barrel']);
+  const idx = Math.min(player.idx + 8, gen.i - 3), p = plat(idx), kind = pick(['tire', 'tire', 'log', 'log', 'barrel']);
   const group = new THREE.Group(), roll = new THREE.Group(); group.add(roll);
   const add = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = true; roll.add(o); return o; };
   let r, half;
@@ -385,8 +411,8 @@ function stepObstacles(h) {
     let held = false;
     for (const p of solids) {
       const g = p.y + o.r;
-      if (p.shown && o.y > g - 0.35 && o.y < g + 1 && inside(p, o.x, o.z, 0.1)) held = true;
-      if (p.shown && o.vy <= 0 && prev >= g - 0.35 && o.y <= g && inside(p, o.x, o.z, 0.1)) {
+      if ((p.shown || p.i > shown) && o.y > g - 0.35 && o.y < g + 1 && inside(p, o.x, o.z, 0.1)) held = true;
+      if ((p.shown || p.i > shown) && o.vy <= 0 && prev >= g - 0.35 && o.y <= g && inside(p, o.x, o.z, 0.1)) {
         if (o.vy < -5) { const q = Math.hypot(o.x - player.x, o.z - player.z); if (q < 26) sfx.thud(1 - q / 26); o.vy *= -0.32; } else o.vy = 0;
         o.y = g; o.hop = false;
       }
@@ -398,6 +424,8 @@ function stepObstacles(h) {
       o.vy = clamp((t.y + o.r - o.y) / T + GRAVITY * T / 2, o.vy, 17);
     }
     o.roll.rotation.x -= o.speed / o.r * h;
+    o.near = clamp(1 - Math.hypot(o.x - player.x, o.y - player.y, o.z - player.z) / 38, 0, 1);
+    if (o.kind === 'log' && held && (o.knock = (o.knock || 0) + o.speed / o.r * h) > 1.5) { o.knock = rand(0, 0.5); sfx.knock(o.near); } // 옹이가 바닥을 치는 소리
     if (state === 'play' && player.safe <= 0 && !player.fly) {
       const ax = player.x - o.x, az = player.z - o.z, c = Math.cos(o.yaw), s = Math.sin(o.yaw);
       const along = Math.abs(ax * c - az * s), fwd = ax * s + az * c, up = clamp(o.y, player.y + 0.1, player.y + 1.55) - o.y;
@@ -406,7 +434,7 @@ function stepObstacles(h) {
   }
 }
 function hit(o) {
-  player.vx = o.dx * 9; player.vz = o.dz * 9; player.vy = 6.5;
+  player.vx = o.dx * 5.5; player.vz = o.dz * 5.5; player.vy = 6.5;
   player.on = null; player.coyote = 0; player.stun = 0.5; player.safe = 1.3;
   sfx.hit(); shake = 0.45; burst(player.x, player.y + 0.8, player.z, 14, () => 0xffe08a, 5);
 }
@@ -457,24 +485,62 @@ function pushRibbon(x, y, z, yaw) {
   ribN++; ribbon.geometry.attributes.position.needsUpdate = true;
 }
 
+/* ───────── 배경을 지나가는 비행기와 새 ───────── */
+const flyers = []; let flyTimer = 3;
+const FLY = {
+  body: new THREE.CapsuleGeometry(0.75, 6.5, 6, 14).rotateZ(Math.PI / 2), wing: rbox(1.7, 0.16, 9, 0.07), tail: rbox(0.9, 0.12, 3.2, 0.05), fin: rbox(1, 1.6, 0.14, 0.05),
+  glass: rbox(0.7, 0.4, 1.1, 0.15), engine: new THREE.CapsuleGeometry(0.3, 0.8, 4, 10).rotateZ(Math.PI / 2), trail: new THREE.PlaneGeometry(34, 0.35).translate(-21, 0, 0),
+  bird: new THREE.SphereGeometry(0.32, 10, 8).scale(1.9, 0.75, 0.8), feather: new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0.35, 0, 0, -0.4, 0, 0, -0.25, 0, 1.5], 3))
+};
+FLY.feather.computeVertexNormals();
+const flyMat = { white: std(0xffffff), red: std(0xe2483d), glass: std(0x35507c), bird: std(0x33415f, { side: THREE.DoubleSide }), trail: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide }) };
+function spawnFlyer(kind = Math.random() < 0.45 ? 'plane' : 'birds') {
+  const group = new THREE.Group(), wings = [], side = pick([-1, 1]), s = Math.sin(camYaw), c = Math.cos(camYaw);
+  const add = (geo, mat, x, y, z, to = group) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); to.add(m); return m; };
+  if (kind === 'plane') {
+    add(FLY.body, flyMat.white, 0, 0, 0); add(FLY.wing, flyMat.red, 0.2, -0.1, 0); add(FLY.tail, flyMat.red, -3.5, 0.2, 0); add(FLY.fin, flyMat.red, -3.6, 0.9, 0); add(FLY.glass, flyMat.glass, 3.2, 0.4, 0);
+    for (const z of [-2.4, 2.4]) { add(FLY.engine, flyMat.white, 0.6, -0.4, z); add(FLY.trail, flyMat.trail, 0, -0.4, z); }
+  } else for (let i = 0, n = 3 + (Math.random() * 5 | 0); i < n; i++) { // V자 편대
+    const k = Math.ceil(i / 2), b = new THREE.Group(); b.position.set(-k * 1.9, rand(-0.3, 0.3), (i % 2 ? 1 : -1) * k * 1.6); group.add(b);
+    add(FLY.bird, flyMat.bird, 0, 0, 0, b);
+    for (const z of [1, -1]) { const w = add(FLY.feather, flyMat.bird, 0, 0.05, 0, b); w.scale.z = z; wings.push({ w, z, off: i * 0.7 }); }
+  }
+  const depth = kind === 'plane' ? rand(48, 80) : rand(24, 42), wide = depth * Math.max(0.9, camera.aspect) + 12, speed = kind === 'plane' ? 15 : 7;
+  const dx = -c * side, dz = s * side; // 화면을 가로지르는 방향
+  group.position.set(player.x + s * depth - dx * wide, player.y + rand(-3, 7), player.z + c * depth - dz * wide);
+  group.rotation.y = Math.atan2(-dz, dx); group.scale.setScalar(kind === 'plane' ? 1.2 : 1.1);
+  scene.add(group); flyers.push({ kind, group, wings, vx: dx * speed, vz: dz * speed, life: wide * 2 / speed + 3 });
+}
+function updateFlyers(dt) {
+  if (state === 'play' && (flyTimer -= dt) < 0) { flyTimer = rand(7, 16); if (flyers.length < 3) spawnFlyer(); }
+  for (let i = flyers.length - 1; i >= 0; i--) {
+    const f = flyers[i]; f.life -= dt;
+    f.group.position.x += f.vx * dt; f.group.position.z += f.vz * dt;
+    if (f.kind === 'birds') f.group.position.y += Math.sin(time * 1.3 + i) * dt * 0.5;
+    for (const { w, z, off } of f.wings) w.rotation.x = -z * (0.15 + Math.sin(time * 9 + off) * 0.6);
+    if (f.life < 0) { scene.remove(f.group); flyers.splice(i, 1); }
+  }
+}
+
 /* ───────── 플레이어 ───────── */
 const jeans = new Jeans(); scene.add(jeans.root);
 const marker = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.4, 28).rotateX(-Math.PI / 2),
   new THREE.MeshBasicMaterial({ color: 0x152c52, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
 scene.add(marker);
 const player = {};
-let state = 'menu', score = 0, best = 0, milestone = 100, obsTimer = 0, shake = 0, camYaw = 0, time = 0;
+let state = 'menu', score = 0, coins = 0, best = 0, milestone = 100, obsTimer = 0, shake = 0, camYaw = 0, time = 0;
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 
 function reset() {
   if (platforms.length) clearWorld();
-  gen = { i: 0, heading: 0, stairs: 0, curl: 0, zig: pick([-1, 1]), branch: 0, branchSide: pick([-1, 1]), chairAt: 11 + (Math.random() * 6 | 0) };
+  gen = { i: 0, heading: 0, stairs: 0, curl: 0, zig: pick([-1, 1]), branch: 0, branchSide: pick([-1, 1]), chairAt: 22 + (Math.random() * 12 | 0) };
   Object.assign(player, { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, on: null, idx: 0, coyote: 0, buffer: 0, stun: 0, safe: 0, fly: null, speed: 0 });
   shown = -1; setBeat(0); pulse = 0;
   streamWorld(); player.on = platforms[0];
-  score = 0; milestone = 100; obsTimer = 7; shake = 0; camYaw = 0;
+  flyers.forEach(f => scene.remove(f.group)); flyers.length = 0; flyTimer = 3;
+  score = coins = 0; milestone = 100; obsTimer = 7; shake = 0; camYaw = 0;
   best = myBest();
-  ribbon.visible = false; ribN = 0; $('rainbow').classList.remove('on'); jeans.glow(false); jeans.root.rotation.set(0, 0, 0);
+  ribbon.visible = false; ribN = 0; $('rainbow').classList.remove('on'); $('toast').classList.remove('on'); jeans.glow(false); jeans.root.rotation.set(0, 0, 0);
   $('best').textContent = best ? `내 최고 기록 ${best}m` : '';
   $('meters').textContent = '0'; $('warn').classList.remove('on');
 }
@@ -565,6 +631,7 @@ function step(h) {
   if (state !== 'menu') stepObstacles(h);
   if (state === 'menu') return;
   stepPlayer(h);
+  if (state === 'play') takeCoins();
   if (state !== 'play') return;
   streamWorld();
   if (player.idx > 5 && !player.fly) obsTimer -= h;
@@ -594,6 +661,7 @@ function draw(dt) {
   pulse *= Math.exp(-dt * 7);
   const beatGlow = calm ? 0 : pulse;
   for (const p of solids) {
+    if (p.shown) for (const c of p.coins) c.g.rotation.y = time * 3 + c.x + c.z;
     let k = 1;
     if (p.shown && p.pop < 1) { p.pop = Math.min(1, p.pop + dt / 0.3); const q = p.pop - 1; k = Math.max(0.01, 1 + 2.7 * q * q * q + 1.7 * q * q); }
     const shake = p.fuse && p.fuse < SINK_SHAKE + 0.2 ? Math.sin(time * 55) * 0.07 * Math.min(1, p.fuse * 2) : 0; // 곧 떨어진다는 신호
@@ -642,8 +710,10 @@ function draw(dt) {
   sky.position.copy(camera.position); stars.position.copy(camera.position);
   sun.position.set(p.x - 13, p.y + 30, p.z - 9); sun.target.position.set(p.x, p.y, p.z + 5);
   setSky(state === 'menu' ? 0 : score);
-  updateParticles(dt);
-  $('meters').textContent = Math.floor(score);
+  updateParticles(dt); updateFlyers(dt);
+  let rumble = 0; for (const o of obstacles) rumble = Math.max(rumble, (o.near || 0) * (o.kind === 'log' ? 1 : 0.35));
+  sfx.rumble(state === 'play' && !p.fly ? rumble : 0);
+  $('meters').textContent = Math.floor(score); $('coins').textContent = coins;
   $('warn').classList.toggle('on', state === 'play' && !p.fly && obstacles.some(o => o.idx >= p.idx && o.idx - p.idx < 5));
   renderer.render(scene, camera);
 }
@@ -683,8 +753,8 @@ function gameOver() {
   if (state !== 'play') return;
   state = 'over'; clearInput(); sfx.fall(); music.muffle();
   $('over').insertBefore($('music'), $('over').querySelector('.board'));
-  const m = Math.floor(score), id = runId = newId(); saved = false;
-  $('final').textContent = m; $('save').hidden = !qualifies(m); $('save').dataset.m = m; $('saveMsg').textContent = '';
+  const up = Math.floor(score), m = up + coins, id = runId = newId(); saved = false;
+  $('final').textContent = m; $('sum').textContent = `높이 ${up}m + 동전 ${coins}개`; $('save').hidden = !qualifies(m); $('save').dataset.m = m; $('saveMsg').textContent = '';
   $('overLead').textContent = m > best ? '내 최고 기록이에요!' : '여기까지 올라왔어요';
   setMyBest(m);
   $('hud').hidden = true; renderBoards(); $('over').hidden = false; $('over').scrollTop = 0;
@@ -761,5 +831,5 @@ addEventListener('pointermove', e => {
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { if (e.pointerId === stick.id) { stick.id = null; stick.x = stick.y = 0; $('stick').hidden = true; } });
 
 reset(); renderBoards(); loadBoards();
-if (location.hash === '#debug') window.__sky = { music, get beat() { return beat; }, get shown() { return shown; }, player, keys, step, draw, jump, play, spawnObstacle, obstacles, plat, setYaw: v => { camYaw = v; }, get camYaw() { return camYaw; }, get state() { return state; }, get score() { return score; }, get platforms() { return platforms; }, get solids() { return solids; } };
+if (location.hash === '#debug') window.__sky = { music, get beat() { return beat; }, get shown() { return shown; }, player, keys, step, draw, jump, play, spawnObstacle, obstacles, plat, setYaw: v => { camYaw = v; }, get camYaw() { return camYaw; }, get state() { return state; }, get score() { return score; }, get platforms() { return platforms; }, get solids() { return solids; }, get coins() { return coins; }, get flyers() { return flyers; }, spawnFlyer, reach };
 requestAnimationFrame(frame);

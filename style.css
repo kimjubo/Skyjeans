@@ -97,3 +97,6 @@ form button:disabled{opacity:.55;cursor:default}
   h1{font-size:50px}h2{font-size:48px}#height{font-size:44px}
   #song{bottom:10px}#warn{bottom:12px}
 }
+#purse{font-size:25px;line-height:1.3}
+#purse i{display:inline-block;width:19px;height:19px;margin-right:7px;border-radius:50%;background:#ffd84a;border:3px solid #d98f12;vertical-align:-2px}
+#sum{font-size:18px}

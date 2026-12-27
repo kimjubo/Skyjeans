@@ -31,3 +31,17 @@ export const hit = () => { tone(320, 70, 0.32, 0.4, 'square'); noise(0.2, 0.6, 1
 export const fall = () => tone(620, 90, 0.95, 0.28, 'triangle');
 export const milestone = () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.22, 0.2, 'triangle', i * 0.09));
 export const rainbow = () => [523, 587, 659, 784, 880, 1047, 1175, 1319, 1568, 1760, 2093].forEach((f, i) => tone(f, f * 1.01, 0.42, 0.17, 'triangle', i * 0.13));
+export const coin = () => { tone(988, 990, 0.07, 0.16, 'square'); tone(1319, 1321, 0.26, 0.16, 'square', 0.07); };
+// 통나무가 구르며 '두르르' 바닥을 치는 소리
+export const knock = v => { if (v > 0.03) { const f = 150 + Math.random() * 60; tone(f, f * 0.55, 0.09, 0.95 * v, 'triangle'); noise(0.05, 0.5 * v, 700); } };
+let rum;
+export function rumble(v) { // 구르는 동안 이어지는 낮은 울림
+  if (!ctx || (!rum && v <= 0)) return;
+  if (!rum) {
+    const b = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = b.getChannelData(0); let x = 0;
+    for (let i = 0; i < d.length; i++) { x = x * 0.985 + (Math.random() * 2 - 1) * 0.12; d[i] = x; }
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(); rum = ctx.createGain(); rum.gain.value = 0;
+    s.buffer = b; s.loop = true; f.type = 'lowpass'; f.frequency.value = 260; s.connect(f).connect(rum).connect(out); s.start();
+  }
+  rum.gain.setTargetAtTime(v * 0.9, ctx.currentTime, 0.08);
+}
