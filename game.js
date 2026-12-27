@@ -17,6 +17,8 @@ const COYOTE = 0.12, BUFFER = 0.13;
 const AHEAD = 26, BEHIND = 8, CHAIR_LEAP = 10, FLIGHT = 3;
 const SINK_SHAKE = 1.2, SINK_GONE = 2, SINK_BACK = 4.5; // 구름 발판: 흔들림 → 추락 → 2초에 사라짐 → 다시 생김
 const SHOW_DIST = 8;                 // 청바지에서 이 거리(m) 안에 든 발판만 박자에 맞춰 나타난다
+const FLOOD_GAP = 14;                // 차오르는 구름은 최고 높이에서 이만큼(m) 아래보다 뒤처지지 않는다
+const CATCH = 0.45, TOSS = 1;        // 빨랫줄 구조: 늘어지는 시간, 튕겨 오르는 시간
 const H = 1 / 120;
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 
@@ -208,7 +210,7 @@ function addPlatform() {
     p.bx = prev.bx + sn * dist; p.bz = prev.bz + cs * dist; p.by = prev.by + rise;
   }
   buildPlat(p, chair);
-  if (i > 1 && !chair && Math.random() < 0.4) addCoins(p);
+  if (i > 1 && !chair && Math.random() < 0.18) addCoins(p);
   if (i % 2 === 0) for (const side of [-1, 1]) {
     const c = new THREE.Mesh(pick(cloudGeos), MAT.cloud), o = side * rand(24, 64), f = rand(-8, 30);
     c.position.set(p.x + p.c * o + p.s * f, p.y + rand(-16, 14), p.z - p.s * o + p.c * f);
@@ -233,7 +235,7 @@ function addSide(m, d) {
     p.bx = m.bx + sn * dist; p.bz = m.bz + cs * dist; p.by = m.by + rand(-0.5, 1.6);
     const size = b => Math.hypot(b.w, b.d) / 2 + (b.type === 'move' ? 1 : 0);
     if (solids.some(b => Math.abs(b.by - p.by) < 3.2 && Math.hypot(b.bx - p.bx, b.bz - p.bz) < (size(b) + size(p)) * 0.86)) continue;
-    buildPlat(p, false); if (Math.random() < 0.65) addCoins(p); sides.push(p); solids.push(p);
+    buildPlat(p, false); if (Math.random() < 0.35) addCoins(p); sides.push(p); solids.push(p);
     if (Math.random() < 0.2) return; // 대개 양쪽에 하나씩
   }
 }
@@ -241,7 +243,7 @@ function addSide(m, d) {
 const coinGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.08, 24).rotateX(Math.PI / 2);
 const coinRim = new THREE.TorusGeometry(0.34, 0.05, 8, 28), coinMark = new THREE.BoxGeometry(0.09, 0.32, 0.12);
 function addCoins(p) {
-  const n = p.type === 'stair' ? 1 : 1 + (Math.random() * 3 | 0), high = Math.random() < 0.2 ? 2.7 : 0.85; // 가끔은 뛰어야 닿는 높이
+  const n = p.type === 'stair' ? 1 : 1 + (Math.random() * 2 | 0), high = Math.random() < 0.2 ? 2.7 : 0.85; // 가끔은 뛰어야 닿는 높이
   const along = p.w > p.d, room = Math.max(p.w, p.d) / 2 - 0.6;
   for (let k = 0; k < n; k++) {
     const o = n === 1 ? 0 : lerp(-room, room, k / (n - 1)) * 0.8, g = new THREE.Group();
@@ -522,6 +524,70 @@ function updateFlyers(dt) {
   }
 }
 
+/* ───────── 아래에서 차오르는 구름 ───────── */
+const SEA = 130, puffs = Array.from({ length: 140 }, () => ({ x: rand(0, SEA), z: rand(0, SEA), r: rand(5, 10), low: rand(-0.2, 0.9), off: rand(0, 6) }));
+const seaMat = std(0xa9b6dc, { emissive: 0x6f7fb4, emissiveIntensity: 0.22 });
+const sea = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), seaMat, puffs.length);
+const seaFloor = new THREE.Mesh(new THREE.CircleGeometry(420, 48).rotateX(-Math.PI / 2), seaMat);
+sea.frustumCulled = false; scene.add(sea, seaFloor);
+const seaM = new THREE.Matrix4(), wrap = v => ((v % SEA) + SEA) % SEA - SEA / 2;
+function drawSea() {
+  seaFloor.position.set(player.x, flood - 1.6, player.z);
+  puffs.forEach((q, i) => { // 청바지 둘레를 따라 돌려 쓰고, 끝에서는 작아져 티가 나지 않는다
+    const dx = wrap(q.x - player.x), dz = wrap(q.z - player.z), k = q.r * clamp((SEA / 2 - Math.max(Math.abs(dx), Math.abs(dz))) / 14, 0.001, 1);
+    seaM.makeScale(k, k * 0.32, k).setPosition(player.x + dx, flood - k * 0.32 - q.low + Math.sin(time * 0.8 + q.off) * 0.2, player.z + dz);
+    sea.setMatrixAt(i, seaM);
+  });
+  sea.instanceMatrix.needsUpdate = true;
+}
+function stepFlood(h) {
+  if (player.idx < 4 || player.fly || player.save) return; // 첫 몇 칸에서는 기다려 준다
+  flood += lerp(0.4, 0.9, Math.min(1, player.idx / 160)) * h;
+  flood += clamp(score - FLOOD_GAP - flood, 0, 8 * h); // 빨리 올라가도 멀리 떨어지지 않는다
+}
+
+/* ───────── 빨랫줄 구조 ───────── */
+const line = { t: 9, x: 0, y: 0, z: 0, yaw: 0 }, lineG = new THREE.Group(); scene.add(lineG);
+const ropeMat = std(0xfff6e2), pegMat = std(0xf0a63a), ropeGeo = new THREE.CylinderGeometry(0.05, 0.05, 1, 8);
+const ropes = [-1, 1].map(side => {
+  const m = new THREE.Mesh(ropeGeo, ropeMat), peg = new THREE.Mesh(rbox(0.14, 0.42, 0.14, 0.04), pegMat), c = new THREE.Mesh(cloudGeos[0], MAT.cloud);
+  c.position.x = side * 7; c.scale.setScalar(0.6); lineG.add(m, peg, c); return { side, m, peg };
+});
+function drawLine(dt) {
+  line.t += dt; lineG.visible = line.t < 1.9; if (!lineG.visible) return;
+  const u = line.t - CATCH, sag = player.save && u < 0 ? player.y - line.y : Math.cos(u * 24) * Math.exp(-u * 3.5) * -0.9;
+  lineG.position.set(line.x, line.y, line.z); lineG.rotation.y = line.yaw; lineG.scale.setScalar(clamp((1.9 - line.t) / 0.25, 0.01, 1));
+  for (const { side, m, peg } of ropes) {
+    m.position.set(side * 3.5, sag / 2, 0); m.scale.y = Math.hypot(7, sag); m.rotation.z = Math.atan2(-7 * side, -sag) ;
+    peg.position.set(side * 0.7, sag * 0.9 + 0.1, 0);
+  }
+}
+function rescue() { // 한 판에 한 번, 떨어지는 청바지를 받아 마지막 발판으로 튕겨 올린다
+  const p = player; let d = null;
+  for (let i = p.idx; i >= platforms[0].i && !d; i--) { const q = plat(i); if (q.type === 'normal' || q.type === 'stair') d = q; }
+  if (!d) { d = plat(p.idx); d.type = 'normal'; d.fuse = d.sunk = d.vs = 0; d.y = d.by; d.shown = d.group.visible = true; }
+  const y = Math.max(p.y, flood + 2.6);
+  p.ropes--; p.save = { t: 0, x: p.x, y, z: p.z, d }; Object.assign(p, { on: null, vx: 0, vz: 0, stun: 0, safe: 9, coyote: 0, buffer: 0 });
+  Object.assign(line, { t: 0, x: p.x, y, z: p.z, yaw: camYaw });
+  toast('빨랫줄이 받아줬다!'); sfx.rescue();
+}
+function stepSave(h) {
+  const p = player, f = p.save, was = p.y; f.t += h;
+  if (f.t < CATCH) { p.x = f.x; p.z = f.z; p.y = f.y - Math.sin(f.t / CATCH * Math.PI) * 1.5; }
+  else {
+    const u = Math.min(1, (f.t - CATCH) / TOSS), e = u * u * (3 - 2 * u);
+    p.x = lerp(f.x, f.d.x, e); p.z = lerp(f.z, f.d.z, e); p.y = lerp(f.y, f.d.y, Math.sin(u * Math.PI / 2)) + Math.sin(u * Math.PI) * 3;
+    if (Math.random() < 0.3) burst(p.x, p.y, p.z, 1, () => pick([0xffffff, 0xf0a63a]), 2, 0.5);
+    if (u >= 1) {
+      p.save = null; p.on = f.d; p.idx = f.d.i; p.y = f.d.y; p.vy = 0; p.safe = 2; jeans.squash = 0.25; sfx.land(1);
+      obsTimer = Math.max(obsTimer, 3); burst(p.x, p.y + 0.3, p.z, 18, () => 0xffffff, 4);
+      return;
+    }
+  }
+  p.vy = (p.y - was) / h;
+  flood = Math.min(flood, Math.max(f.d.y - 10, flood - 14 * h)); // 다시 시작할 틈을 준다
+}
+
 /* ───────── 플레이어 ───────── */
 const jeans = new Jeans(); scene.add(jeans.root);
 const marker = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.4, 28).rotateX(-Math.PI / 2),
@@ -529,17 +595,20 @@ const marker = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.4, 28).rotateX(-Mat
 scene.add(marker);
 const player = {};
 let state = 'menu', score = 0, coins = 0, best = 0, milestone = 100, obsTimer = 0, shake = 0, camYaw = 0, time = 0;
+const total = () => Math.floor(score) + coins;
+let beaten = false, flood = -FLOOD_GAP;
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 
 function reset() {
   if (platforms.length) clearWorld();
-  gen = { i: 0, heading: 0, stairs: 0, curl: 0, zig: pick([-1, 1]), branch: 0, branchSide: pick([-1, 1]), chairAt: 88 + (Math.random() * 45 | 0) };
+  gen = { i: 0, heading: 0, stairs: 0, curl: 0, zig: pick([-1, 1]), branch: 0, branchSide: pick([-1, 1]), chairAt: 30 + (Math.random() * 21 | 0) };
   Object.assign(player, { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, on: null, idx: 0, coyote: 0, buffer: 0, stun: 0, safe: 0, fly: null, speed: 0 });
   shown = -1; setBeat(0); pulse = 0;
   streamWorld(); player.on = platforms[0];
   flyers.forEach(f => scene.remove(f.group)); flyers.length = 0; flyTimer = 3;
   score = coins = 0; milestone = 100; obsTimer = 7; shake = 0; camYaw = 0;
-  best = myBest();
+  best = myBest(); beaten = false; $('best').classList.remove('on');
+  flood = -FLOOD_GAP; line.t = 9; Object.assign(player, { save: null, ropes: 1 });
   ribbon.visible = false; ribN = 0; $('rainbow').classList.remove('on'); $('toast').classList.remove('on'); jeans.glow(false); jeans.root.rotation.set(0, 0, 0);
   $('best').textContent = best ? `내 최고 기록 ${best}m` : '';
   $('meters').textContent = '0'; $('warn').classList.remove('on');
@@ -586,6 +655,7 @@ function stepPlayer(h) {
   const p = player;
   p.safe -= h; p.stun -= h; p.buffer -= h; p.coyote -= h;
   if (p.fly) return stepFlight(h);
+  if (p.save) return stepSave(h);
   const s = Math.sin(camYaw), c = Math.cos(camYaw);
   let ix = 0, iz = 0;
   if (state === 'play' && p.stun <= 0) {
@@ -634,12 +704,15 @@ function step(h) {
   if (state === 'play') takeCoins();
   if (state !== 'play') return;
   streamWorld();
-  if (player.idx > 5 && !player.fly) obsTimer -= h;
+  if (player.idx > 5 && !player.fly && !player.save) obsTimer -= h;
+  stepFlood(h);
   music.mood(score, !!player.fly);
-  const m = Math.floor(score);
-  if (m >= milestone) { toast(`${milestone}m 돌파!`); sfx.milestone(); milestone += 100; }
+  const m = total();
+  if (m >= milestone) { milestone = Math.floor(m / 100) * 100; toast(`${milestone}m 돌파!`); sfx.milestone(); milestone += 100; }
+  if (best && !beaten && m > best) { beaten = true; toast('내 최고 기록 돌파!'); sfx.milestone(); $('best').textContent = '최고 기록 갱신 중!'; $('best').classList.add('on'); }
   const ref = plat(Math.max(platforms[0].i, player.idx - 3));
-  if (!player.fly && player.y < Math.min(ref.by, plat(player.idx).by) - 11) gameOver();
+  if (player.fly || player.save) return;
+  if (player.y < Math.max(flood, Math.min(ref.by, plat(player.idx).by) - 11)) player.ropes ? rescue() : gameOver();
 }
 
 /* ───────── 화면 갱신 ───────── */
@@ -673,7 +746,7 @@ function draw(dt) {
   r.position.set(p.x, p.y, p.z); r.rotation.y = p.yaw;
   if (state === 'over') r.rotation.x += dt * 5;
   if (jeans.update(dt, { speed: p.speed, grounded: !!p.on, vy: p.vy, sit: !!p.fly, stun: p.stun > 0 || state === 'over' })) sfx.step();
-  r.visible = !(p.safe > 0 && p.stun <= 0 && !p.fly && state === 'play' && time * 12 % 2 < 0.6);
+  r.visible = !(p.safe > 0 && p.stun <= 0 && !p.fly && !p.save && state === 'play' && time * 12 % 2 < 0.6);
   if (p.fly) jeans.glow(true, time); else if (ribbon.visible) jeans.glow(false);
   if (ribbon.visible && !p.fly) { ribbon.material.opacity -= dt * 0.6; if (ribbon.material.opacity <= 0) ribbon.visible = false; }
 
@@ -698,9 +771,9 @@ function draw(dt) {
     const s = Math.sin(orbit), c = Math.cos(orbit), back = (p.fly ? 7.5 : 8.8) * narrow;
     const k = 1 - Math.exp(-dt * 9), ky = 1 - Math.exp(-dt * 5);
     if (state === 'play') {
-      camPos.x += (p.x - s * back - camPos.x) * k; camPos.z += (p.z - c * back - camPos.z) * k; camPos.y += (p.y + (p.fly ? 2.8 : 4.6) * narrow - camPos.y) * (p.fly ? k : ky);
+      camPos.x += (p.x - s * back - camPos.x) * k; camPos.z += (p.z - c * back - camPos.z) * k; camPos.y += (p.y + (p.fly ? 2.8 : 4.6) * narrow - camPos.y) * (p.fly || p.save ? k : ky);
     }
-    camLook.x += (p.x + s * 3 - camLook.x) * k; camLook.z += (p.z + c * 3 - camLook.z) * k; camLook.y += (p.y + 1.6 - camLook.y) * ky;
+    camLook.x += (p.x + s * 3 - camLook.x) * k; camLook.z += (p.z + c * 3 - camLook.z) * k; camLook.y += (p.y + 1.6 - camLook.y) * (p.save ? k : ky);
     camera.position.copy(camPos);
     shake = Math.max(0, shake - dt); if (shake) { camera.position.x += rand(-1, 1) * shake * 0.5; camera.position.y += rand(-1, 1) * shake * 0.5; }
     camera.lookAt(camLook);
@@ -710,11 +783,14 @@ function draw(dt) {
   sky.position.copy(camera.position); stars.position.copy(camera.position);
   sun.position.set(p.x - 13, p.y + 30, p.z - 9); sun.target.position.set(p.x, p.y, p.z + 5);
   setSky(state === 'menu' ? 0 : score);
-  updateParticles(dt); updateFlyers(dt);
+  updateParticles(dt); updateFlyers(dt); drawSea(); drawLine(dt);
   let rumble = 0; for (const o of obstacles) rumble = Math.max(rumble, (o.near || 0) * (o.kind === 'log' ? 1 : 0.35));
   sfx.rumble(state === 'play' && !p.fly ? rumble : 0);
-  $('meters').textContent = Math.floor(score); $('coins').textContent = coins;
-  $('warn').classList.toggle('on', state === 'play' && !p.fly && obstacles.some(o => o.idx >= p.idx && o.idx - p.idx < 5));
+  $('meters').textContent = total(); $('up').textContent = Math.floor(score); $('coins').textContent = coins;
+  $('rope').hidden = !player.ropes;
+  const roll = obstacles.some(o => o.idx >= p.idx && o.idx - p.idx < 5), wet = p.on && p.y - flood < 5;
+  if (roll || wet) $('warn').textContent = roll ? '⚠ 굴러온다!' : '⚠ 구름이 차올라요!';
+  $('warn').classList.toggle('on', state === 'play' && !p.fly && !p.save && !!(roll || wet));
   renderer.render(scene, camera);
 }
 function toast(t) { const e = $('toast'); e.textContent = t; e.classList.remove('on'); void e.offsetWidth; e.classList.add('on'); }
@@ -753,7 +829,7 @@ function gameOver() {
   if (state !== 'play') return;
   state = 'over'; clearInput(); sfx.fall(); music.muffle();
   $('over').insertBefore($('music'), $('over').querySelector('.board'));
-  const up = Math.floor(score), m = up + coins, id = runId = newId(); saved = false;
+  const up = Math.floor(score), m = total(), id = runId = newId(); saved = false;
   $('final').textContent = m; $('sum').textContent = `높이 ${up}m + 동전 ${coins}개`; $('save').hidden = !qualifies(m); $('save').dataset.m = m; $('saveMsg').textContent = '';
   $('overLead').textContent = m > best ? '내 최고 기록이에요!' : '여기까지 올라왔어요';
   setMyBest(m);
@@ -831,5 +907,5 @@ addEventListener('pointermove', e => {
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { if (e.pointerId === stick.id) { stick.id = null; stick.x = stick.y = 0; $('stick').hidden = true; } });
 
 reset(); renderBoards(); loadBoards();
-if (location.hash === '#debug') window.__sky = { music, get beat() { return beat; }, get shown() { return shown; }, player, keys, step, draw, jump, play, spawnObstacle, obstacles, plat, setYaw: v => { camYaw = v; }, get camYaw() { return camYaw; }, get state() { return state; }, get score() { return score; }, get platforms() { return platforms; }, get solids() { return solids; }, get coins() { return coins; }, get flyers() { return flyers; }, spawnFlyer, reach };
+if (location.hash === '#debug') window.__sky = { music, get beat() { return beat; }, get shown() { return shown; }, player, keys, step, draw, jump, play, spawnObstacle, obstacles, plat, setYaw: v => { camYaw = v; }, get camYaw() { return camYaw; }, get state() { return state; }, get score() { return score; }, get platforms() { return platforms; }, get solids() { return solids; }, get coins() { return coins; }, get flyers() { return flyers; }, spawnFlyer, reach, sea, seaFloor, renderer, get quality() { return quality; }, get flood() { return flood; }, set flood(v) { flood = v; } };
 requestAnimationFrame(frame);

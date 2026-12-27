@@ -45,3 +45,4 @@ export function rumble(v) { // 구르는 동안 이어지는 낮은 울림
   }
   rum.gain.setTargetAtTime(v * 0.9, ctx.currentTime, 0.08);
 }
+export const rescue = () => { tone(210, 85, 0.42, 0.4, 'triangle'); tone(170, 980, 0.5, 0.35, 'triangle', 0.42); noise(0.12, 0.3, 1200); };

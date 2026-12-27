@@ -98,5 +98,9 @@ form button:disabled{opacity:.55;cursor:default}
   #song{bottom:10px}#warn{bottom:12px}
 }
 #purse{font-size:25px;line-height:1.3}
-#purse i{display:inline-block;width:19px;height:19px;margin-right:7px;border-radius:50%;background:#ffd84a;border:3px solid #d98f12;vertical-align:-2px}
+#purse i{display:inline-block;width:19px;height:19px;margin:0 5px 0 10px;border-radius:50%;background:#ffd84a;border:3px solid #d98f12;vertical-align:-2px}
 #sum{font-size:18px}
+#best.on{color:var(--thread)}
+#rope{font-size:17px}
+@media (max-width:640px),(max-height:500px){#purse{font-size:20px}#rope{font-size:15px}}
+#warn{white-space:nowrap}
