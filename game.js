@@ -16,7 +16,7 @@ const STEP_UP = 0.5, EDGE = 0.24;      // 걸어서 오를 수 있는 단차 / �
 const COYOTE = 0.12, BUFFER = 0.13;
 const AHEAD = 26, BEHIND = 8, CHAIR_LEAP = 10, FLIGHT = 3;
 const SINK_SHAKE = 1.2, SINK_GONE = 2, SINK_BACK = 4.5; // 구름 발판: 흔들림 → 추락 → 2초에 사라짐 → 다시 생김
-const SHOW_DIST = 5;                 // 청바지에서 이 거리(m) 안에 든 발판만 박자에 맞춰 나타난다
+const SHOW_DIST = 8;                 // 청바지에서 이 거리(m) 안에 든 발판만 박자에 맞춰 나타난다
 const H = 1 / 120;
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 
@@ -169,7 +169,7 @@ function sizePlat(p, d) {
 function addPlatform() {
   const i = gen.i++, d = Math.min(1, i / 160), prev = platforms[platforms.length - 1];
   const chair = i === gen.chairAt;
-  if (chair) { gen.stairs = 0; gen.chairAt = i + (rand(40, 64) | 0); }
+  if (chair) { gen.stairs = 0; gen.chairAt = i + (rand(160, 256) | 0); }
   let type = 'normal';
   const special = prev && (prev.type === 'move' || prev.type === 'sink');
   if (i > 0) {
@@ -533,7 +533,7 @@ const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 
 function reset() {
   if (platforms.length) clearWorld();
-  gen = { i: 0, heading: 0, stairs: 0, curl: 0, zig: pick([-1, 1]), branch: 0, branchSide: pick([-1, 1]), chairAt: 22 + (Math.random() * 12 | 0) };
+  gen = { i: 0, heading: 0, stairs: 0, curl: 0, zig: pick([-1, 1]), branch: 0, branchSide: pick([-1, 1]), chairAt: 88 + (Math.random() * 45 | 0) };
   Object.assign(player, { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, on: null, idx: 0, coyote: 0, buffer: 0, stun: 0, safe: 0, fly: null, speed: 0 });
   shown = -1; setBeat(0); pulse = 0;
   streamWorld(); player.on = platforms[0];
